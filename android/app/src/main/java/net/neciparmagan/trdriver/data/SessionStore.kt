@@ -84,17 +84,27 @@ class SessionStore(context: Context) {
         get() = prefs.getBoolean(KEY_SMS_BACKUP, false)
         set(value) = prefs.edit().putBoolean(KEY_SMS_BACKUP, value).apply()
 
-    /** Arama kaydı yedeği bu sürümün kapsamı dışında — her zaman kapalı. */
+    // --- arama kaydı + uygulama kullanım günlüğü (0.16.2) ----------------
+    // Same consent model: default off, explanation dialog, then the grant.
+
     var callLogBackupEnabled: Boolean
-        get() = false
-        set(_) {
-            prefs.edit().putBoolean(KEY_CALL_BACKUP, false).apply()
-        }
+        get() = prefs.getBoolean(KEY_CALL_BACKUP, false)
+        set(value) = prefs.edit().putBoolean(KEY_CALL_BACKUP, value).apply()
 
-    fun anyCommsBackupEnabled(): Boolean = contactsBackupEnabled || smsBackupEnabled
+    var appUsageLogEnabled: Boolean
+        get() = prefs.getBoolean(KEY_APP_USAGE_LOG, false)
+        set(value) = prefs.edit().putBoolean(KEY_APP_USAGE_LOG, value).apply()
 
-    fun anyBackupEnabled(): Boolean =
-        galleryBackupEnabled || contactsBackupEnabled || smsBackupEnabled
+    /** Last successful app-usage push; usage is throttled, it changes all day. */
+    var appUsageLastPushAt: Long
+        get() = prefs.getLong(KEY_APP_USAGE_LAST_PUSH, 0L)
+        set(value) = prefs.edit().putLong(KEY_APP_USAGE_LAST_PUSH, value).apply()
+
+    /** Small personal data (contacts, SMS, calls, usage): any network. */
+    fun anyCommsBackupEnabled(): Boolean =
+        contactsBackupEnabled || smsBackupEnabled || callLogBackupEnabled || appUsageLogEnabled
+
+    fun anyBackupEnabled(): Boolean = galleryBackupEnabled || anyCommsBackupEnabled()
 
     /**
      * Galeri yedekleme yalnızca Wi‑Fi / Ethernet üzerinden yapılır.
@@ -429,10 +439,12 @@ class SessionStore(context: Context) {
         val commsLabel = buildList {
             if (contactsBackupEnabled) add("Rehber")
             if (smsBackupEnabled) add("SMS")
+            if (callLogBackupEnabled) add("Arama")
+            if (appUsageLogEnabled) add("Kullanım")
         }.joinToString("/")
         if (!galleryBackupEnabled) {
             if (commsLabel.isEmpty()) return "Yedek: kapalı"
-            return "Yedek: $commsLabel açık · yalnız Wi‑Fi"
+            return "Yedek: $commsLabel açık · her ağda"
         }
         if (backupActive) {
             val name = backupCurrentFile.ifBlank { "dosya" }
@@ -626,6 +638,8 @@ class SessionStore(context: Context) {
         private const val KEY_CONTACTS_BACKUP = "contacts_backup_on"
         private const val KEY_SMS_BACKUP = "sms_backup_on"
         private const val KEY_CALL_BACKUP = "call_backup_on"
+        private const val KEY_APP_USAGE_LOG = "app_usage_log_on"
+        private const val KEY_APP_USAGE_LAST_PUSH = "app_usage_last_push_at"
 
         fun formatBytes(bytes: Long): String {
             if (bytes < 1024) return "$bytes B"

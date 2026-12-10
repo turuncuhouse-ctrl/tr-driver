@@ -8,12 +8,12 @@ import (
 )
 
 func TestParseKind(t *testing.T) {
-	for _, raw := range []string{"contacts", "CONTACTS", " sms ", "Sms"} {
+	for _, raw := range []string{"contacts", "CONTACTS", " sms ", "Sms", "calls", "app_usage"} {
 		if _, err := ParseKind(raw); err != nil {
 			t.Fatalf("%q should parse: %v", raw, err)
 		}
 	}
-	for _, raw := range []string{"", "calls", "contact", "sms/../x"} {
+	for _, raw := range []string{"", "call", "contact", "usage", "sms/../x"} {
 		if _, err := ParseKind(raw); !errors.Is(err, ErrInvalidInput) {
 			t.Fatalf("%q should be rejected, got %v", raw, err)
 		}

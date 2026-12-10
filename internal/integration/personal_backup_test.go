@@ -171,8 +171,8 @@ func TestPersonalBackupIncrementalSync(t *testing.T) {
 	if err != nil {
 		t.Fatalf("status: %v", err)
 	}
-	if len(status.Kinds) != 2 {
-		t.Fatalf("status must report both kinds: %+v", status.Kinds)
+	if len(status.Kinds) != len(personalbackup.AllKinds) {
+		t.Fatalf("status must report every kind: %+v", status.Kinds)
 	}
 	for _, kind := range status.Kinds {
 		switch kind.Kind {

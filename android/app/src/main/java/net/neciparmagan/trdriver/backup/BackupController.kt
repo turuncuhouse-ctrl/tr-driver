@@ -43,6 +43,8 @@ object BackupController {
     const val UNIQUE_PERIODIC = "trdriver_gallery_periodic"
     const val UNIQUE_ONCE = "trdriver_gallery_once"
     const val UNIQUE_CONTINUE = "trdriver_gallery_continue"
+    const val UNIQUE_PERSONAL_PERIODIC = "trdriver_personal_periodic"
+    const val UNIQUE_PERSONAL_CONTINUE = "trdriver_personal_continue"
 
     private const val PREFS = "trdriver_backup_sched"
     private const val KEY_WATCHDOG_V2 = "watchdog_v2_armed"
@@ -54,6 +56,8 @@ object BackupController {
     /** Wake the persistent service loop without starting any new component. */
     fun requestKick() {
         runCatching { wake.trySend(Unit) }
+        // Manual "Yedekle", network changes and boot also nudge the comms loop.
+        PersonalBackupTrigger.request()
     }
 
     /** Suspend until a trigger arrives or the watchdog timeout expires. */
@@ -104,6 +108,8 @@ object BackupController {
             wm.cancelUniqueWork(UNIQUE_PERIODIC)
             wm.cancelUniqueWork(UNIQUE_ONCE)
             wm.cancelUniqueWork(UNIQUE_CONTINUE)
+            wm.cancelUniqueWork(UNIQUE_PERSONAL_PERIODIC)
+            wm.cancelUniqueWork(UNIQUE_PERSONAL_CONTINUE)
             session.clearBackupProgress(message = session.lastBackupMessage.ifBlank { "Yedek kapalı" })
             BackupStatusWidget.refreshAll(app)
             TrKeepAliveService.stop(app)
@@ -127,6 +133,17 @@ object BackupController {
             .build()
         wm.enqueueUniquePeriodicWork(UNIQUE_PERIODIC, periodicPolicy, periodic)
         enqueueOnce(app, ExistingWorkPolicy.KEEP)
+
+        // Contacts / SMS / call log / app usage: any connected network.
+        if (session.anyCommsBackupEnabled()) {
+            val personal = PeriodicWorkRequestBuilder<PersonalBackupWorker>(15, TimeUnit.MINUTES)
+                .setConstraints(personalConstraints())
+                .build()
+            wm.enqueueUniquePeriodicWork(UNIQUE_PERSONAL_PERIODIC, ExistingPeriodicWorkPolicy.KEEP, personal)
+        } else {
+            wm.cancelUniqueWork(UNIQUE_PERSONAL_PERIODIC)
+            wm.cancelUniqueWork(UNIQUE_PERSONAL_CONTINUE)
+        }
 
         if (startForegroundService) {
             TrKeepAliveService.startIfNeeded(app)
@@ -178,6 +195,28 @@ object BackupController {
             )
         }.onFailure { e -> Log.e(TAG, "scheduleContinue failed delay=$delay", e) }
     }
+
+    /** Next bounded comms run (any network) when the keep-alive service is gone. */
+    fun schedulePersonalContinue(context: Context, delaySeconds: Long = 30L) {
+        val app = context.applicationContext
+        val session = SessionStore(app)
+        if (!session.anyCommsBackupEnabled() || !session.isLoggedIn) return
+        val request = OneTimeWorkRequestBuilder<PersonalBackupWorker>()
+            .setConstraints(personalConstraints())
+            .setInitialDelay(delaySeconds.coerceAtLeast(1L), TimeUnit.SECONDS)
+            .build()
+        runCatching {
+            WorkManager.getInstance(app).enqueueUniqueWork(
+                UNIQUE_PERSONAL_CONTINUE,
+                ExistingWorkPolicy.REPLACE,
+                request,
+            )
+        }.onFailure { e -> Log.e(TAG, "schedulePersonalContinue failed", e) }
+    }
+
+    private fun personalConstraints() = Constraints.Builder()
+        .setRequiredNetworkType(NetworkType.CONNECTED)
+        .build()
 
     private fun enqueueOnce(context: Context, policy: ExistingWorkPolicy) {
         val app = context.applicationContext

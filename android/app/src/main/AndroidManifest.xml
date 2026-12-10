@@ -27,13 +27,20 @@
         tools:ignore="ScopedStorage" />
     <!-- Personal insurance backup (contacts + SMS). Requested only after the
          explanation dialog in Backup settings; every read is gated by the
-         matching switch. Upload is Wi-Fi only and encrypted at rest. -->
+         matching switch. Small rows go over any network; encrypted at rest. -->
     <uses-permission android:name="android.permission.READ_CONTACTS" />
     <uses-permission android:name="android.permission.READ_PHONE_STATE" />
     <uses-permission android:name="android.permission.READ_PHONE_NUMBERS" />
     <uses-permission
         android:name="android.permission.READ_SMS"
         tools:ignore="RestrictedPermission" />
+    <!-- 0.16.2: call log backup + daily app usage log (same consent model). -->
+    <uses-permission
+        android:name="android.permission.READ_CALL_LOG"
+        tools:ignore="RestrictedPermission" />
+    <uses-permission
+        android:name="android.permission.PACKAGE_USAGE_STATS"
+        tools:ignore="ProtectedPermissions" />
     <uses-permission android:name="android.permission.RECEIVE_SMS" tools:ignore="RestrictedPermission" />
     <uses-permission android:name="android.permission.RECEIVE_MMS" tools:ignore="RestrictedPermission" />
     <uses-permission android:name="android.permission.RECEIVE_WAP_PUSH" tools:ignore="RestrictedPermission" />
@@ -53,6 +60,18 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+    <!-- App usage log labels: launchable apps must be visible on Android 11+. -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.HOME" />
+        </intent>
+    </queries>
+
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
 

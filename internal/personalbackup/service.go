@@ -30,7 +30,14 @@ type Kind string
 const (
 	KindContacts Kind = "contacts"
 	KindSMS      Kind = "sms"
+	// KindCalls is the phone call log (number, name, date, duration, type).
+	KindCalls Kind = "calls"
+	// KindAppUsage is one row per app per local day: opens and foreground time.
+	KindAppUsage Kind = "app_usage"
 )
+
+// AllKinds lists every supported kind in the order status reports them.
+var AllKinds = []Kind{KindContacts, KindSMS, KindCalls, KindAppUsage}
 
 // Request limits. They keep a single request cheap to validate and to write.
 const (
@@ -51,16 +58,15 @@ const (
 // echo the offending value back (it could be personal data).
 var ErrInvalidInput = errors.New("invalid input")
 
-// ParseKind accepts only the two supported data kinds.
+// ParseKind accepts only the supported data kinds.
 func ParseKind(raw string) (Kind, error) {
-	switch Kind(strings.ToLower(strings.TrimSpace(raw))) {
-	case KindContacts:
-		return KindContacts, nil
-	case KindSMS:
-		return KindSMS, nil
-	default:
-		return "", fmt.Errorf("%w: unknown backup kind", ErrInvalidInput)
+	want := Kind(strings.ToLower(strings.TrimSpace(raw)))
+	for _, kind := range AllKinds {
+		if want == kind {
+			return kind, nil
+		}
 	}
+	return "", fmt.Errorf("%w: unknown backup kind", ErrInvalidInput)
 }
 
 func maxItemBytes(kind Kind) int {
@@ -520,10 +526,10 @@ func (s *Service) Status(ctx context.Context, userID string) (*Status, error) {
 	if userID == "" {
 		return nil, fmt.Errorf("%w: user required", ErrInvalidInput)
 	}
-	out := &Status{Kinds: []KindStatus{
-		{Kind: KindContacts},
-		{Kind: KindSMS},
-	}}
+	out := &Status{Kinds: make([]KindStatus, 0, len(AllKinds))}
+	for _, kind := range AllKinds {
+		out.Kinds = append(out.Kinds, KindStatus{Kind: kind})
+	}
 	rows, err := s.db.Query(ctx, `
 		select kind, count(*) from personal_backup_items
 		where user_id = $1::uuid group by kind`, userID)

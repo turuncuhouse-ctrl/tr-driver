@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.16.2 — Kişisel yedek düzeltmeleri ve iyileştirmeler
+
+### Fixed
+- **Rehber ve SMS yedeği hesapta görünmüyordu.** Yedekler sunucuya yazılıyordu ama web panelinde gösteren bir ekran yoktu. Web paneline **Telefon yedeği** bölümü eklendi: tür başına kayıt sayısı, son yedek zamanı ve kayıt listesi (arama kutusu ile). Kayıtlar yalnızca hesap sahibine, sunucuda şifre çözülerek gösterilir.
+- Rehber/SMS yedeği yalnızca Wi‑Fi'da ve medya yedeği bittikten sonra çalışıyordu; mobil veride hiç çalışmıyor, uzun bir medya yüklemesi sırasında dakikalarca bekliyordu. Artık kendi döngüsünde, değişiklikten birkaç saniye sonra ve **her ağda (mobil veri dahil)** sessizce çalışır.
+
+### Added
+- **Arama kayıtları yedeği** (gelen, giden, cevapsız, reddedilen): numara, kayıtlı ad, tarih, süre ve tür; sunucuda şifreli. İzin: `READ_CALL_LOG` (açıklama diyaloğundan sonra istenir, varsayılan kapalı).
+- **Uygulama kullanım günlüğü**: gün gün hangi uygulamanın kaç kez açıldığı ve ne kadar süre ekranda kaldığı. Yalnızca uygulama adı/paketi, açılış sayısı ve süre; ekran içeriği okunmaz. Android'in “Kullanım erişimi” izni gerekir (ayar ekranı uygulamadan açılır). 15 dakikada bir güncellenir.
+- Sunucu: `/api/personal-backup/calls` ve `/api/personal-backup/app_usage` (aynı şifreleme, hız sınırı ve artımlı gönderim kuralları). Mevcut kurulumlarda veritabanı tür kısıtı açılışta kendiliğinden güncellenir.
+- Android: yalnızca “bağlı ağ” isteyen `PersonalBackupWorker` (15 dk yedek tetikleyici); medya işçisi Wi‑Fi kısıtıyla aynen kalır.
+
+### Changed
+- Fotoğraf/video/dosya (medya) yedeği **yalnız Wi‑Fi** olarak kalır; değişen yalnızca küçük kişisel veridir.
+- Kişisel yedek anahtarlarından biri açılınca pil optimizasyonu / otomatik başlatma yönlendirmesi gösterilir (arka planda açık kalma için).
+- Kalıcı bildirim kişisel yedek için ayrıca bildirim göstermez (sessiz).
+- Sürüm `0.16.2`, Android `versionCode` `54`.
+
 ## 0.16.1 — Seed, yedek süzgeci, Ortak Klasör ve mobil arama
 
 ### Fixed

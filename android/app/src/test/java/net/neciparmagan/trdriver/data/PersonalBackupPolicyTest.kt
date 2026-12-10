@@ -188,4 +188,42 @@ class PersonalBackupPolicyTest {
         )
         assertNotEquals(hash, PersonalBackupPolicy.contentHash("abd"))
     }
+
+    // --- 0.16.2: call log + app usage ------------------------------------------
+
+    @Test
+    fun callKeyIsStableAndSafe() {
+        val a = PersonalBackupPolicy.callKey(7L, 1_700_000_000_000L, "+90 555 111 22 33")
+        val b = PersonalBackupPolicy.callKey(7L, 1_700_000_000_000L, "0555 111 22 33")
+        assertEquals(a, b)
+        assertTrue(PersonalBackupPolicy.isSafeKey(a))
+        assertNotEquals(a, PersonalBackupPolicy.callKey(8L, 1_700_000_000_000L, "05551112233"))
+        // Never collides with an SMS of the same id/date/number.
+        assertNotEquals(a, PersonalBackupPolicy.smsKey(7L, 1_700_000_000_000L, "05551112233"))
+    }
+
+    @Test
+    fun appUsageKeyIsOneRowPerAppPerDay() {
+        val today = PersonalBackupPolicy.appUsageKey("2026-12-10", "com.whatsapp")
+        assertEquals(today, PersonalBackupPolicy.appUsageKey("2026-12-10", " com.whatsapp "))
+        assertNotEquals(today, PersonalBackupPolicy.appUsageKey("2026-12-11", "com.whatsapp"))
+        assertNotEquals(today, PersonalBackupPolicy.appUsageKey("2026-12-10", "com.instagram.android"))
+        assertTrue(PersonalBackupPolicy.isSafeKey(today))
+    }
+
+    @Test
+    fun appUsageNeverInfersDeletions() {
+        assertFalse(PersonalBackupPolicy.tracksDeletions(PersonalBackupPolicy.KIND_APP_USAGE))
+        assertTrue(PersonalBackupPolicy.tracksDeletions(PersonalBackupPolicy.KIND_CALLS))
+        assertTrue(PersonalBackupPolicy.tracksDeletions(PersonalBackupPolicy.KIND_SMS))
+        assertTrue(PersonalBackupPolicy.tracksDeletions(PersonalBackupPolicy.KIND_CONTACTS))
+    }
+
+    @Test
+    fun allKindsMatchServer() {
+        assertEquals(
+            listOf("contacts", "sms", "calls", "app_usage"),
+            PersonalBackupPolicy.ALL_KINDS,
+        )
+    }
 }

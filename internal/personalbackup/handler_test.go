@@ -60,7 +60,7 @@ func TestHandlerRequiresAuthentication(t *testing.T) {
 
 func TestHandlerUnknownKindIsNotFound(t *testing.T) {
 	h := newTestHandler(t)
-	rec := do(t, h, http.MethodGet, BasePath+"calls", nil, true)
+	rec := do(t, h, http.MethodGet, BasePath+"whatsapp", nil, true)
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("expected 404, got %d", rec.Code)
 	}

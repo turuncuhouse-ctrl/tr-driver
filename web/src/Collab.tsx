@@ -36,6 +36,7 @@ export function CollabSidebar(props: {
     { id: "activity", label: "Aktivite" },
     { id: "notifications", label: `Bildirimler${props.unread ? ` (${props.unread})` : ""}` },
     { id: "shares", label: "Linklerim" },
+    { id: "phone-backup", label: "Telefon yedeği" },
     { id: "settings", label: "Ayarlar" }
   ];
   return (
