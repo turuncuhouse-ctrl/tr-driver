@@ -486,7 +486,7 @@ func TestPersonalBackupEndpointAuthorization(t *testing.T) {
 		t.Fatalf("decode status: %v", err)
 	}
 	resp.Body.Close()
-	if resp.StatusCode != http.StatusOK || len(status.Kinds) != 2 {
+	if resp.StatusCode != http.StatusOK || len(status.Kinds) != len(personalbackup.AllKinds) {
 		t.Fatalf("unexpected status: %d %+v", resp.StatusCode, status)
 	}
 
