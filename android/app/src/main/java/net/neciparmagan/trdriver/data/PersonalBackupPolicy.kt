@@ -13,6 +13,17 @@ import java.util.Base64
 object PersonalBackupPolicy {
     const val KIND_CONTACTS = "contacts"
     const val KIND_SMS = "sms"
+    const val KIND_CALLS = "calls"
+    const val KIND_APP_USAGE = "app_usage"
+
+    /** Every kind, in the order the app and the server report them. */
+    val ALL_KINDS = listOf(KIND_CONTACTS, KIND_SMS, KIND_CALLS, KIND_APP_USAGE)
+
+    /** Daily app usage is re-sent at most this often (it changes all day). */
+    const val APP_USAGE_MIN_INTERVAL_MS = 15L * 60L * 1000L
+
+    /** Local days of usage history read per run (today + yesterday). */
+    const val APP_USAGE_DAYS = 2
 
     /** Rows per POST. Small enough to keep one request cheap on mobile Wi‑Fi. */
     const val CONTACTS_PER_REQUEST = 200
@@ -62,6 +73,21 @@ object PersonalBackupPolicy {
 
     fun chunkSize(kind: String): Int =
         if (kind == KIND_SMS) SMS_PER_REQUEST else CONTACTS_PER_REQUEST
+
+    /**
+     * Deletions are only inferred for kinds whose scan sees the full set on
+     * the phone. App usage reads a sliding window of days, so a day that fell
+     * out of the window is history, not a deletion.
+     */
+    fun tracksDeletions(kind: String): Boolean = kind != KIND_APP_USAGE
+
+    /** Human label used in status lines and notifications (Turkish UI). */
+    fun label(kind: String): String = when (kind) {
+        KIND_SMS -> "SMS"
+        KIND_CALLS -> "Arama kaydı"
+        KIND_APP_USAGE -> "Uygulama kullanımı"
+        else -> "Rehber"
+    }
 
     fun maxItemBytes(kind: String): Int =
         if (kind == KIND_SMS) MAX_SMS_BYTES else MAX_CONTACT_BYTES
@@ -122,6 +148,16 @@ object PersonalBackupPolicy {
 
     fun smsKey(id: Long, dateMs: Long, address: String): String =
         hashKey(smsIdentity(id, dateMs, address))
+
+    /** Call-log rows are immutable like SMS: provider id + date + number. */
+    fun callKey(id: Long, dateMs: Long, number: String): String {
+        val who = phoneIdentity(number) ?: normalizeName(number)
+        return hashKey("call|$id|$dateMs|$who")
+    }
+
+    /** One usage row per app per local day. */
+    fun appUsageKey(day: String, packageName: String): String =
+        hashKey("usage|$day|" + packageName.trim())
 
     fun normalizeName(raw: String): String =
         raw.trim().lowercase().replace(Regex("\\s+"), " ")

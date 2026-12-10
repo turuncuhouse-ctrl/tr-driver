@@ -113,3 +113,32 @@ data class SmsBackupRecord(
     val serviceCenter: String = "",
     val subject: String = "",
 )
+
+/** One call-log row (0.16.2). Immutable: provider id + date + number identify it. */
+@Serializable
+data class CallLogBackupRecord(
+    val number: String = "",
+    val name: String = "",
+    val dateMs: Long = 0,
+    val durationSec: Long = 0,
+    /** incoming | outgoing | missed | voicemail | rejected | blocked | answered_externally */
+    val type: String = "incoming",
+    val isNew: Boolean = false,
+    val geocoded: String = "",
+)
+
+/**
+ * Daily app usage row (0.16.2): one record per app per local day.
+ * Only the package name, label, open count and foreground time — never screen
+ * content. The day is local (yyyy-MM-dd) so "24 saat" maps to calendar days.
+ */
+@Serializable
+data class AppUsageBackupRecord(
+    val day: String = "",
+    val packageName: String = "",
+    val label: String = "",
+    val opens: Int = 0,
+    val foregroundMs: Long = 0,
+    val firstUsedMs: Long = 0,
+    val lastUsedMs: Long = 0,
+)

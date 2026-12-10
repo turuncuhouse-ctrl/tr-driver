@@ -4,6 +4,9 @@ import android.content.Context
 import android.util.Log
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import java.util.concurrent.atomic.AtomicBoolean
+import net.neciparmagan.trdriver.data.AppUsageBackupSource
+import net.neciparmagan.trdriver.data.CallLogBackupSource
 import net.neciparmagan.trdriver.data.CommsAccess
 import net.neciparmagan.trdriver.data.ContactsBackupSource
 import net.neciparmagan.trdriver.data.HttpStatusIOException
@@ -24,7 +27,7 @@ import net.neciparmagan.trdriver.data.UploadNetworkGate
 import net.neciparmagan.trdriver.data.UploadRetry
 
 /**
- * Outcome of one contacts/SMS push cycle.
+ * Outcome of one contacts/SMS/call-log/app-usage push cycle.
  *
  * [morePending] tells the keep-alive service / worker to come back later
  * (large address book, transient network error). The engine never blocks the
@@ -39,16 +42,18 @@ data class PersonalBackupBatchResult(
 )
 
 /**
- * Wi-Fi-only, incremental insurance backup for contacts and SMS.
+ * Incremental insurance backup for contacts, SMS, call log and daily app usage.
  *
- * Design rules (same as the media pipeline):
- *  - Wi-Fi / Ethernet only; mobile data never used for automatic backup,
+ * Design rules:
+ *  - any network (0.16.2): these rows are tiny, so they also go over mobile
+ *    data; large media stays Wi-Fi only in [GalleryBackupEngine],
  *  - only changed records are sent (content hash + revision),
  *  - deletions are explicit and only inferred from a complete scan,
  *  - every batch is small with a pause in between, so background sync never
  *    starves WhatsApp / YouTube and stays well inside the server rate limit,
- *  - a single global run lock prevents the foreground service and the
- *    WorkManager fallback from pushing the same rows twice.
+ *  - its own run lock (not the media [BackupRunLock]) so a long Wi-Fi media
+ *    upload never delays a new SMS / call by minutes, while the foreground
+ *    service and the WorkManager fallback still never push the same rows twice.
  */
 object PersonalBackupEngine {
     private const val TAG = "PersonalBackup"
@@ -63,11 +68,20 @@ object PersonalBackupEngine {
      */
     private const val VERIFY_INTERVAL_MS = 6L * 60L * 60L * 1000L
 
+    private val running = AtomicBoolean(false)
+
+    /** One enabled kind: how to read it and whether it may be read now. */
+    private class KindSpec(
+        val kind: String,
+        val scan: ((String, String) -> Boolean) -> ScanResult,
+        val hasPermission: () -> Boolean,
+    )
+
     suspend fun runBatch(
         context: Context,
         isStopped: () -> Boolean = { false },
     ): PersonalBackupBatchResult {
-        if (!BackupRunLock.tryAcquire()) {
+        if (!running.compareAndSet(false, true)) {
             return PersonalBackupBatchResult(
                 morePending = true,
                 message = "Başka bir yedek oturumu çalışıyor",
@@ -76,7 +90,7 @@ object PersonalBackupEngine {
         return try {
             runBatchInner(context.applicationContext, isStopped)
         } finally {
-            BackupRunLock.release()
+            running.set(false)
         }
     }
 
@@ -88,16 +102,14 @@ object PersonalBackupEngine {
         if (!session.isLoggedIn) {
             return PersonalBackupBatchResult(message = "Oturum gerekli")
         }
-        val contactsOn = session.contactsBackupEnabled
-        val smsOn = session.smsBackupEnabled
-        if (!contactsOn && !smsOn) {
+        if (!session.anyCommsBackupEnabled()) {
             return PersonalBackupBatchResult()
         }
-        if (!UploadNetworkGate.isWifi(app)) {
+        // Wi-Fi or mobile data: only a usable connection is required.
+        if (!UploadNetworkGate.hasInternet(app)) {
             return PersonalBackupBatchResult(
                 morePending = true,
-                message = "Rehber/SMS yedeği Wi‑Fi bekliyor",
-                waitingForWifi = true,
+                message = "Ağ bekleniyor",
             )
         }
 
@@ -116,49 +128,72 @@ object PersonalBackupEngine {
         isStopped: () -> Boolean,
     ): PersonalBackupBatchResult {
         val api = PersonalBackupApi(session)
-        val contactsOn = session.contactsBackupEnabled
-        val smsOn = session.smsBackupEnabled
-        var sent = 0
-        var deleted = 0
-        var morePending = false
-        var lastMessage = ""
-
-        if (contactsOn) {
-            val result = pushKind(
-                app = app,
-                session = session,
-                db = db,
-                api = api,
-                kind = PersonalBackupPolicy.KIND_CONTACTS,
-                scan = { skip -> ContactsBackupSource.read(app, skip) },
-                hasPermission = { CommsAccess.hasContactsAccess(app) },
-                isStopped = isStopped,
-            )
-            sent += result.sentItems
-            deleted += result.deletedItems
-            morePending = morePending || result.morePending
-            if (result.message.isNotBlank()) lastMessage = result.message
-            if (isStopped()) {
-                return PersonalBackupBatchResult(
-                    morePending = true,
-                    sentItems = sent,
-                    deletedItems = deleted,
-                    message = lastMessage,
+        val specs = buildList {
+            if (session.contactsBackupEnabled) {
+                add(
+                    KindSpec(
+                        PersonalBackupPolicy.KIND_CONTACTS,
+                        { skip -> ContactsBackupSource.read(app, skip) },
+                        { CommsAccess.hasContactsAccess(app) },
+                    ),
+                )
+            }
+            if (session.smsBackupEnabled) {
+                add(
+                    KindSpec(
+                        PersonalBackupPolicy.KIND_SMS,
+                        { skip -> SmsBackupSource.read(app, skip) },
+                        { CommsAccess.canReadSms(app) },
+                    ),
+                )
+            }
+            if (session.callLogBackupEnabled) {
+                add(
+                    KindSpec(
+                        PersonalBackupPolicy.KIND_CALLS,
+                        { skip -> CallLogBackupSource.read(app, skip) },
+                        { CommsAccess.hasCallLogAccess(app) },
+                    ),
+                )
+            }
+            // Usage changes every minute; re-send it at most every 15 minutes.
+            val usageDue = System.currentTimeMillis() - session.appUsageLastPushAt >=
+                PersonalBackupPolicy.APP_USAGE_MIN_INTERVAL_MS
+            if (session.appUsageLogEnabled && usageDue) {
+                add(
+                    KindSpec(
+                        PersonalBackupPolicy.KIND_APP_USAGE,
+                        { skip -> AppUsageBackupSource.read(app, skip) },
+                        { CommsAccess.hasUsageAccess(app) },
+                    ),
                 )
             }
         }
 
-        if (smsOn) {
+        var sent = 0
+        var deleted = 0
+        var morePending = false
+        var lastMessage = ""
+        for (spec in specs) {
+            if (isStopped()) {
+                morePending = true
+                break
+            }
             val result = pushKind(
                 app = app,
                 session = session,
                 db = db,
                 api = api,
-                kind = PersonalBackupPolicy.KIND_SMS,
-                scan = { skip -> SmsBackupSource.read(app, skip) },
-                hasPermission = { CommsAccess.canReadSms(app) },
+                kind = spec.kind,
+                scan = spec.scan,
+                hasPermission = spec.hasPermission,
                 isStopped = isStopped,
             )
+            if (spec.kind == PersonalBackupPolicy.KIND_APP_USAGE && !result.morePending &&
+                db.meta(spec.kind).lastOk
+            ) {
+                session.appUsageLastPushAt = System.currentTimeMillis()
+            }
             sent += result.sentItems
             deleted += result.deletedItems
             morePending = morePending || result.morePending
@@ -221,7 +256,11 @@ object PersonalBackupEngine {
             }
         }
         val scannedKeys = scanned.keys
-        val deletions = PersonalBackupPolicy.pendingDeletions(stored.keys, scannedKeys, scanned.complete)
+        val deletions = if (PersonalBackupPolicy.tracksDeletions(kind)) {
+            PersonalBackupPolicy.pendingDeletions(stored.keys, scannedKeys, scanned.complete)
+        } else {
+            emptyList()
+        }
 
         if (pending.isEmpty() && deletions.isEmpty()) {
             if (!scanned.complete) {
@@ -287,7 +326,7 @@ object PersonalBackupEngine {
                 deleted = removed,
             )
             try {
-                val result = UploadRetry.run(context = app, attempts = 3, wifiOnly = true) {
+                val result = UploadRetry.run(context = app, attempts = 3, wifiOnly = false) {
                     api.sync(kind, request)
                 }
                 sent += result.accepted
@@ -385,15 +424,15 @@ object PersonalBackupEngine {
         return System.currentTimeMillis() - meta.lastSyncAt >= VERIFY_INTERVAL_MS
     }
 
-    private fun permissionMessage(kind: String): String =
-        if (kind == PersonalBackupPolicy.KIND_SMS) {
-            "SMS izni yok (Ayarlar → Yedek)"
-        } else {
-            "Rehber izni yok (Ayarlar → Yedek)"
-        }
+    private fun permissionMessage(kind: String): String = when (kind) {
+        PersonalBackupPolicy.KIND_SMS -> "SMS izni yok (Ayarlar → Yedek)"
+        PersonalBackupPolicy.KIND_CALLS -> "Arama kaydı izni yok (Ayarlar → Yedek)"
+        PersonalBackupPolicy.KIND_APP_USAGE -> "Kullanım erişimi yok (Ayarlar → Yedek)"
+        else -> "Rehber izni yok (Ayarlar → Yedek)"
+    }
 
     private fun summary(kind: String, accepted: Int, deleted: Int, unchanged: Int, stale: Int): String {
-        val label = if (kind == PersonalBackupPolicy.KIND_SMS) "SMS" else "Rehber"
+        val label = PersonalBackupPolicy.label(kind)
         return buildString {
             append("$label: +$accepted")
             if (deleted > 0) append(" · silinen $deleted")
@@ -403,7 +442,7 @@ object PersonalBackupEngine {
     }
 
     private fun lastSummary(kind: String, sent: Int, unchanged: Int, complete: Boolean): String {
-        val label = if (kind == PersonalBackupPolicy.KIND_SMS) "SMS" else "Rehber"
+        val label = PersonalBackupPolicy.label(kind)
         val suffix = if (!complete) " · kısmi tarama" else ""
         return "$label: $sent yüklendi, $unchanged değişmedi$suffix"
     }

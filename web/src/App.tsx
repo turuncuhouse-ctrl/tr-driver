@@ -1,6 +1,7 @@
 import { ChangeEvent, DragEvent, FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { AdminPanel } from "./AdminPanel";
 import { SharedSpacePanel, SharedStatus } from "./SharedSpace";
+import { PhoneBackupPanel } from "./PhoneBackup";
 import {
   ActivityPanel,
   CollabSidebar,
@@ -1069,6 +1070,8 @@ export function App() {
           <TrashPanel request={request} onOpenFolder={openDriveRoot} />
         ) : view === "shares" ? (
           <SharesPanel request={request} onOpenFolder={openDriveRoot} />
+        ) : view === "phone-backup" ? (
+          <PhoneBackupPanel request={request} />
         ) : view === "settings" ? (
           <SettingsPanel request={request} onOpenFolder={openDriveRoot} />
         ) : view === "activity" ? (

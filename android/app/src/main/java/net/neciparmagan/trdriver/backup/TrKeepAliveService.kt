@@ -14,6 +14,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
+import android.provider.CallLog
 import android.provider.ContactsContract
 import android.provider.MediaStore
 import android.provider.Telephony
@@ -50,6 +51,7 @@ class TrKeepAliveService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val mainHandler = Handler(Looper.getMainLooper())
     private var loop: Job? = null
+    private var commsLoop: Job? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private var mediaObserver: ContentObserver? = null
     private var commsObserver: ContentObserver? = null
@@ -71,7 +73,7 @@ class TrKeepAliveService : Service() {
             val n = BackupNotifications.build(
                 this,
                 "TR Driver yedek",
-                "Arka planda hazır · yalnız Wi‑Fi",
+                "Arka planda hazır · medya yalnız Wi‑Fi",
             )
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 startForeground(
@@ -103,6 +105,11 @@ class TrKeepAliveService : Service() {
                 supervise(isStopped = { !isActive })
             }
         }
+        if (commsLoop?.isActive != true) {
+            commsLoop = scope.launch {
+                superviseComms(isStopped = { !isActive })
+            }
+        }
         BackupController.requestKick()
         return START_STICKY
     }
@@ -123,7 +130,14 @@ class TrKeepAliveService : Service() {
             registerCommsObserver()
 
             if (!UploadNetworkGate.isWifi(app)) {
-                notify("Wi‑Fi bekleniyor · yedek hazır")
+                // Only media waits for Wi-Fi; contacts/SMS/calls run in superviseComms().
+                notify(
+                    if (session.galleryBackupEnabled) {
+                        "Medya Wi‑Fi bekliyor · rehber/SMS/arama her ağda"
+                    } else {
+                        "Rehber/SMS/arama yedeği hazır"
+                    },
+                )
                 // Wake immediately when Wi-Fi returns, or after the watchdog timeout.
                 BackupController.awaitWake(WATCHDOG_MS)
                 continue
@@ -155,43 +169,84 @@ class TrKeepAliveService : Service() {
                 )
             }
 
-            // Contacts / SMS ride the same Wi-Fi window and the same service,
-            // right after the media batches, so one foreground session covers
-            // every kind of backup the user enabled.
-            var commsPending = false
-            if (session.anyCommsBackupEnabled()) {
-                val comms = try {
-                    PersonalBackupEngine.runBatch(app, isStopped)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    Log.w(TAG, "comms backup failed: ${e.message}")
-                    null
-                }
-                if (comms != null) {
-                    session.lastBackupHeartbeatAt = System.currentTimeMillis()
-                    commsPending = comms.morePending
-                    if (comms.sentItems > 0 || comms.deletedItems > 0) {
-                        notify(comms.message.ifBlank { "Rehber/SMS yedeği güncel" })
-                    }
-                }
-            }
-
             cycles++
             if (cycles % VERIFY_EVERY_CYCLES == 0) {
                 BackupVerifier.verifyIfDue(app)
             }
             BackupStatusWidget.refreshAll(app)
             notify("Yedek güncel · Wi‑Fi izleniyor")
-            if (commsPending) {
-                // A large address book or a slow link: come back shortly
-                // instead of holding the CPU for one huge run.
-                BackupController.awaitWake(CONTINUE_SOON_MS)
-            }
             // Idle: new media, Wi-Fi change, manual kick, or watchdog. No busy polling.
             BackupController.awaitWake(WATCHDOG_MS)
             BackupController.ensure(app) // re-arm WorkManager after every cycle
         }
+    }
+
+    /**
+     * Contacts / SMS / call log / app usage (0.16.2): own loop, any network,
+     * silent (no notification per run). A provider change wakes it within a
+     * few seconds; the watchdog covers missed observer callbacks.
+     */
+    private suspend fun superviseComms(isStopped: () -> Boolean) {
+        val app = applicationContext
+        while (!isStopped()) {
+            val session = SessionStore(app)
+            if (!session.isLoggedIn || !session.anyCommsBackupEnabled()) {
+                PersonalBackupTrigger.await(WATCHDOG_MS)
+                continue
+            }
+            registerCommsObserver()
+            if (!UploadNetworkGate.hasInternet(app)) {
+                // The network callback wakes us as soon as any network returns.
+                PersonalBackupTrigger.await(WATCHDOG_MS)
+                continue
+            }
+            // Coalesce bursts: a multi-part SMS or one contact edit fires many changes.
+            delay(COMMS_DEBOUNCE_MS)
+            val result = try {
+                acquireCommsWakeLock()
+                PersonalBackupEngine.runBatch(app, isStopped)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "comms backup failed: " + e.javaClass.simpleName)
+                null
+            } finally {
+                releaseCommsWakeLock()
+            }
+            if (result != null) {
+                session.lastBackupHeartbeatAt = System.currentTimeMillis()
+                if (result.sentItems > 0 || result.deletedItems > 0) {
+                    BackupStatusWidget.refreshAll(app)
+                }
+            }
+            val wait = when {
+                result == null -> COMMS_RETRY_MS
+                !result.morePending -> WATCHDOG_MS
+                result.sentItems > 0 -> CONTINUE_SOON_MS // more chunks of a large book
+                else -> COMMS_RETRY_MS // server busy / other run active
+            }
+            PersonalBackupTrigger.await(wait)
+        }
+    }
+
+    private var commsWakeLock: PowerManager.WakeLock? = null
+
+    private fun acquireCommsWakeLock() {
+        try {
+            val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return
+            releaseCommsWakeLock()
+            val lock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, COMMS_WAKE_LOCK_TAG)
+            lock.setReferenceCounted(false)
+            lock.acquire(COMMS_WAKE_LOCK_TIMEOUT_MS)
+            commsWakeLock = lock
+        } catch (e: Exception) {
+            Log.w(TAG, "comms wake lock unavailable: " + e.javaClass.simpleName)
+        }
+    }
+
+    private fun releaseCommsWakeLock() {
+        runCatching { if (commsWakeLock?.isHeld == true) commsWakeLock?.release() }
+        commsWakeLock = null
     }
 
     private fun checkStalled(context: Context, session: SessionStore) {
@@ -255,7 +310,7 @@ class TrKeepAliveService : Service() {
     }
 
     /**
-     * New / edited contact or new SMS => wake the loop. Registering an observer
+     * New / edited contact, new SMS or new call => wake the comms loop. Registering an observer
      * on a provider we cannot read throws SecurityException, so each is guarded
      * by the matching runtime permission.
      */
@@ -267,6 +322,9 @@ class TrKeepAliveService : Service() {
             if (CommsAccess.hasSmsAccess(this@TrKeepAliveService)) {
                 add(Telephony.Sms.CONTENT_URI)
             }
+            if (CommsAccess.hasCallLogAccess(this@TrKeepAliveService)) {
+                add(CallLog.Calls.CONTENT_URI)
+            }
         }
         if (targets.isEmpty()) return
         synchronized(commsObservedUris) {
@@ -274,7 +332,8 @@ class TrKeepAliveService : Service() {
             if (missing.isEmpty()) return
             val observer = commsObserver ?: object : ContentObserver(mainHandler) {
                 override fun onChange(selfChange: Boolean) {
-                    BackupController.requestKick()
+                    // Comms loop only: a new SMS must not trigger a media rescan.
+                    PersonalBackupTrigger.request()
                 }
             }.also { commsObserver = it }
             try {
@@ -348,6 +407,7 @@ class TrKeepAliveService : Service() {
         unregisterMediaObserver()
         unregisterCommsObserver()
         releaseWakeLock()
+        releaseCommsWakeLock()
         running = false
         super.onDestroy()
     }
@@ -359,6 +419,10 @@ class TrKeepAliveService : Service() {
         private const val WAKE_LOCK_TIMEOUT_MS = 10L * 60L * 1000L
         private const val WATCHDOG_MS = 15L * 60L * 1000L
         private const val CONTINUE_SOON_MS = 5L * 1000L
+        private const val COMMS_DEBOUNCE_MS = 3L * 1000L
+        private const val COMMS_RETRY_MS = 60L * 1000L
+        private const val COMMS_WAKE_LOCK_TAG = "trdriver:comms-backup"
+        private const val COMMS_WAKE_LOCK_TIMEOUT_MS = 3L * 60L * 1000L
         private const val STALL_AFTER_MS = 24L * 60L * 60L * 1000L
         private const val MAX_BATCHES_PER_CYCLE = 250
         private const val VERIFY_EVERY_CYCLES = 4

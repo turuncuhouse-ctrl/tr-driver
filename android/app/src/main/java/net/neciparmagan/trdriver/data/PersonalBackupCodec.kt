@@ -23,5 +23,11 @@ object PersonalBackupCodec {
     fun encodeSms(record: SmsBackupRecord): String =
         json.encodeToString(SmsBackupRecord.serializer(), record)
 
+    fun encodeCall(record: CallLogBackupRecord): String =
+        json.encodeToString(CallLogBackupRecord.serializer(), record)
+
+    fun encodeUsage(record: AppUsageBackupRecord): String =
+        json.encodeToString(AppUsageBackupRecord.serializer(), record)
+
     fun toElement(payload: String): JsonElement = json.parseToJsonElement(payload)
 }

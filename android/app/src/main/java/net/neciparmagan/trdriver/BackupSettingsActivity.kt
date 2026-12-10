@@ -42,6 +42,11 @@ class BackupSettingsActivity : AppCompatActivity() {
     private lateinit var switchDoc: SwitchMaterial
     private lateinit var switchContacts: SwitchMaterial
     private lateinit var switchSms: SwitchMaterial
+    private lateinit var switchCallLog: SwitchMaterial
+    private lateinit var switchAppUsage: SwitchMaterial
+
+    /** Set when the user was sent to "Kullanım erişimi"; finished in onResume. */
+    private var pendingUsageEnable = false
     private lateinit var commsStatus: TextView
     private lateinit var switchAllFiles: SwitchMaterial
     private lateinit var backupStatus: TextView
@@ -114,7 +119,7 @@ class BackupSettingsActivity : AppCompatActivity() {
             switchContacts.isChecked = granted
             uiUpdating = false
             if (granted) {
-                onCommsBackupEnabled("Rehber yedeği açıldı (yalnız Wi‑Fi)")
+                onCommsBackupEnabled("Rehber yedeği açıldı (her ağda, arka planda)")
             } else {
                 Toast.makeText(this, "Rehber izni verilmedi", Toast.LENGTH_LONG).show()
             }
@@ -129,13 +134,28 @@ class BackupSettingsActivity : AppCompatActivity() {
             switchSms.isChecked = granted
             uiUpdating = false
             if (granted) {
-                onCommsBackupEnabled("SMS yedeği açıldı (yalnız Wi‑Fi)")
+                onCommsBackupEnabled("SMS yedeği açıldı (her ağda, arka planda)")
             } else {
                 Toast.makeText(
                     this,
                     "SMS izni verilmedi (bazı cihazlarda mesaj erişimi kapalı olabilir)",
                     Toast.LENGTH_LONG,
                 ).show()
+            }
+            refreshStatus()
+        }
+
+    private val callLogPermLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { _ ->
+            val granted = CommsAccess.hasCallLogAccess(this)
+            session.callLogBackupEnabled = granted
+            uiUpdating = true
+            switchCallLog.isChecked = granted
+            uiUpdating = false
+            if (granted) {
+                onCommsBackupEnabled("Arama kaydı yedeği açıldı (her ağda, arka planda)")
+            } else {
+                Toast.makeText(this, "Arama kaydı izni verilmedi", Toast.LENGTH_LONG).show()
             }
             refreshStatus()
         }
@@ -187,6 +207,8 @@ class BackupSettingsActivity : AppCompatActivity() {
         switchDoc = findViewById(R.id.switchDocBackup)
         switchContacts = findViewById(R.id.switchContactsBackup)
         switchSms = findViewById(R.id.switchSmsBackup)
+        switchCallLog = findViewById(R.id.switchCallLogBackup)
+        switchAppUsage = findViewById(R.id.switchAppUsageLog)
         commsStatus = findViewById(R.id.commsStatus)
         switchAllFiles = findViewById(R.id.switchAllFilesAccess)
         backupStatus = findViewById(R.id.backupStatus)
@@ -202,6 +224,8 @@ class BackupSettingsActivity : AppCompatActivity() {
         switchDoc.isChecked = session.backupDocsOn
         switchContacts.isChecked = session.contactsBackupEnabled
         switchSms.isChecked = session.smsBackupEnabled
+        switchCallLog.isChecked = session.callLogBackupEnabled
+        switchAppUsage.isChecked = session.appUsageLogEnabled
 
         switchGallery.setOnCheckedChangeListener { _, checked ->
             if (uiUpdating) return@setOnCheckedChangeListener
@@ -258,7 +282,7 @@ class BackupSettingsActivity : AppCompatActivity() {
             if (checked) {
                 if (CommsAccess.hasContactsAccess(this)) {
                     session.contactsBackupEnabled = true
-                    onCommsBackupEnabled("Rehber yedeği açıldı (yalnız Wi‑Fi)")
+                    onCommsBackupEnabled("Rehber yedeği açıldı (her ağda, arka planda)")
                 } else {
                     // Never flip the switch before the user sees why.
                     uiUpdating = true
@@ -276,7 +300,7 @@ class BackupSettingsActivity : AppCompatActivity() {
             if (checked) {
                 if (CommsAccess.canReadSms(this)) {
                     session.smsBackupEnabled = true
-                    onCommsBackupEnabled("SMS yedeği açıldı (yalnız Wi‑Fi)")
+                    onCommsBackupEnabled("SMS yedeği açıldı (her ağda, arka planda)")
                 } else {
                     uiUpdating = true
                     switchSms.isChecked = false
@@ -285,6 +309,41 @@ class BackupSettingsActivity : AppCompatActivity() {
                 }
             } else {
                 session.smsBackupEnabled = false
+                onCommsBackupDisabled()
+            }
+        }
+
+        switchCallLog.setOnCheckedChangeListener { _, checked ->
+            if (uiUpdating) return@setOnCheckedChangeListener
+            if (checked) {
+                if (CommsAccess.hasCallLogAccess(this)) {
+                    session.callLogBackupEnabled = true
+                    onCommsBackupEnabled("Arama kaydı yedeği açıldı (her ağda, arka planda)")
+                } else {
+                    uiUpdating = true
+                    switchCallLog.isChecked = false
+                    uiUpdating = false
+                    explainCallLogBackup()
+                }
+            } else {
+                session.callLogBackupEnabled = false
+                onCommsBackupDisabled()
+            }
+        }
+        switchAppUsage.setOnCheckedChangeListener { _, checked ->
+            if (uiUpdating) return@setOnCheckedChangeListener
+            if (checked) {
+                if (CommsAccess.hasUsageAccess(this)) {
+                    session.appUsageLogEnabled = true
+                    onCommsBackupEnabled("Uygulama kullanım günlüğü açıldı")
+                } else {
+                    uiUpdating = true
+                    switchAppUsage.isChecked = false
+                    uiUpdating = false
+                    explainAppUsageLog()
+                }
+            } else {
+                session.appUsageLogEnabled = false
                 onCommsBackupDisabled()
             }
         }
@@ -353,20 +412,17 @@ class BackupSettingsActivity : AppCompatActivity() {
                     return@setOnClickListener
                 }
             }
-            if (!session.galleryBackupEnabled &&
-                !CommsAccess.hasContactsAccess(this) &&
-                !CommsAccess.canReadSms(this)
-            ) {
+            if (!session.galleryBackupEnabled && !session.anyCommsBackupEnabled()) {
                 Toast.makeText(
                     this,
-                    "Önce bir yedek türü açın (medya, rehber veya SMS)",
+                    "Önce bir yedek türü açın (medya, rehber, SMS veya arama)",
                     Toast.LENGTH_LONG,
                 ).show()
                 return@setOnClickListener
             }
             try {
                 GalleryBackupWorker.runNow(this)
-                Toast.makeText(this, "Wi‑Fi yedekleme başlatıldı", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, "Yedekleme başlatıldı (medya Wi‑Fi’da)", Toast.LENGTH_SHORT).show()
             } catch (e: Exception) {
                 Toast.makeText(this, "Yedek başlatılamadı: ${e.message}", Toast.LENGTH_LONG).show()
             }
@@ -470,6 +526,35 @@ class BackupSettingsActivity : AppCompatActivity() {
         if (switchSms.isChecked != session.smsBackupEnabled) {
             uiUpdating = true
             switchSms.isChecked = session.smsBackupEnabled
+            uiUpdating = false
+        }
+        val calls = CommsAccess.hasCallLogAccess(this)
+        if (!calls && session.callLogBackupEnabled) {
+            session.callLogBackupEnabled = false
+        }
+        // Usage access is granted on a settings page: finish the switch here.
+        val usage = CommsAccess.hasUsageAccess(this)
+        if (pendingUsageEnable) {
+            pendingUsageEnable = false
+            if (usage) {
+                session.appUsageLogEnabled = true
+                session.appUsageLastPushAt = 0L
+                onCommsBackupEnabled("Uygulama kullanım günlüğü açıldı")
+            } else {
+                Toast.makeText(this, "Kullanım erişimi verilmedi", Toast.LENGTH_LONG).show()
+            }
+        }
+        if (!usage && session.appUsageLogEnabled) {
+            session.appUsageLogEnabled = false
+        }
+        if (switchCallLog.isChecked != session.callLogBackupEnabled) {
+            uiUpdating = true
+            switchCallLog.isChecked = session.callLogBackupEnabled
+            uiUpdating = false
+        }
+        if (switchAppUsage.isChecked != session.appUsageLogEnabled) {
+            uiUpdating = true
+            switchAppUsage.isChecked = session.appUsageLogEnabled
             uiUpdating = false
         }
     }
@@ -635,6 +720,8 @@ class BackupSettingsActivity : AppCompatActivity() {
         if (session.isLoggedIn) {
             GalleryBackupWorker.schedule(this)
             TrKeepAliveService.startIfNeeded(this)
+            // Battery optimisation / OEM autostart: keeps the silent loop alive.
+            OemPowerHelper.maybePromptForReliableBackup(this)
         }
         Toast.makeText(this, toast, Toast.LENGTH_SHORT).show()
         refreshStatus()
@@ -667,6 +754,29 @@ class BackupSettingsActivity : AppCompatActivity() {
             .show()
     }
 
+    private fun explainCallLogBackup() {
+        AlertDialog.Builder(this)
+            .setTitle("Arama kaydı yedeği izni")
+            .setMessage(CommsAccess.callLogExplanation())
+            .setPositiveButton("İzin ver") { _, _ ->
+                callLogPermLauncher.launch(CommsAccess.callLogPermissionsForRequest())
+            }
+            .setNegativeButton("Vazgeç", null)
+            .show()
+    }
+
+    private fun explainAppUsageLog() {
+        AlertDialog.Builder(this)
+            .setTitle("Kullanım erişimi")
+            .setMessage(CommsAccess.usageExplanation())
+            .setPositiveButton("Ayarları aç") { _, _ ->
+                pendingUsageEnable = true
+                CommsAccess.openUsageAccessSettings(this)
+            }
+            .setNegativeButton("Vazgeç", null)
+            .show()
+    }
+
     /** Erase the server copy only; the phone data is never touched. */
     private fun confirmPurgeComms() {
         if (!session.isLoggedIn) {
@@ -674,11 +784,11 @@ class BackupSettingsActivity : AppCompatActivity() {
             return
         }
         AlertDialog.Builder(this)
-            .setTitle("Sunucudaki rehber/SMS yedeğini sil")
+            .setTitle("Sunucudaki kişisel yedeği sil")
             .setMessage(
-                "Sunucuda şifreli saklanan rehber ve SMS kayıtları kalıcı olarak silinir. " +
-                    "Telefonunuzdaki kişiler ve mesajlar silinmez. Yedek anahtarları açık kalırsa " +
-                    "bir sonraki Wi‑Fi yedeğinde yeniden yüklenir.",
+                "Sunucuda şifreli saklanan rehber, SMS, arama kaydı ve uygulama kullanım kayıtları " +
+                    "kalıcı olarak silinir. Telefonunuzdaki kişiler, mesajlar ve aramalar silinmez. " +
+                    "Yedek anahtarları açık kalırsa bir sonraki yedekte yeniden yüklenir.",
             )
             .setPositiveButton("Sunucudan sil") { _, _ -> purgeCommsBackup() }
             .setNegativeButton("Vazgeç", null)
@@ -691,7 +801,7 @@ class BackupSettingsActivity : AppCompatActivity() {
         lifecycleScope.launch {
             var deletedKinds = 0
             var failed = 0
-            for (kind in listOf(PersonalBackupPolicy.KIND_CONTACTS, PersonalBackupPolicy.KIND_SMS)) {
+            for (kind in PersonalBackupPolicy.ALL_KINDS) {
                 val ok = try {
                     withContext(Dispatchers.IO) { api.purge(kind) }
                     db.clearKind(kind)
@@ -705,7 +815,7 @@ class BackupSettingsActivity : AppCompatActivity() {
             val message = when {
                 failed == 0 -> "Sunucudaki kopya silindi"
                 deletedKinds == 0 -> "Silinemedi; ağ bağlantısını kontrol edin"
-                else -> "Kısmen silindi ($deletedKinds/2)"
+                else -> "Kısmen silindi ($deletedKinds/" + PersonalBackupPolicy.ALL_KINDS.size + ")"
             }
             Toast.makeText(this@BackupSettingsActivity, message, Toast.LENGTH_LONG).show()
             refreshStatus()
@@ -736,6 +846,18 @@ class BackupSettingsActivity : AppCompatActivity() {
                 "SMS",
                 session.smsBackupEnabled,
                 CommsAccess.canReadSms(this),
+            ),
+            line(
+                PersonalBackupPolicy.KIND_CALLS,
+                "Arama kaydı",
+                session.callLogBackupEnabled,
+                CommsAccess.hasCallLogAccess(this),
+            ),
+            line(
+                PersonalBackupPolicy.KIND_APP_USAGE,
+                "Kullanım günlüğü",
+                session.appUsageLogEnabled,
+                CommsAccess.hasUsageAccess(this),
             ),
         ).joinToString("\n")
         db.release()
@@ -807,8 +929,9 @@ class BackupSettingsActivity : AppCompatActivity() {
                 "$fgs · $heartbeatLine · $battery\n$pendingLine · $successLine\n$comms"
         commsStatus.text = comms
         networkHint.text =
-            "Yedekleme yalnız Wi‑Fi ile yapılır: fotoğraf, video, ses ve kullanıcı dosyaları " +
-                "(ofis, PDF, zip/rar, apk/exe), ayrıca rehber ve SMS. " +
+            "Medya yedeği yalnız Wi‑Fi ile yapılır: fotoğraf, video, ses ve kullanıcı dosyaları " +
+                "(ofis, PDF, zip/rar, apk/exe). Rehber, SMS, arama kaydı ve kullanım günlüğü küçük veri " +
+                "olduğu için her ağda (mobil veri dahil) anında ve sessizce yedeklenir. " +
                 "Sistem, uygulama, gizli ve önbellek klasörleri (Android/data, Android/obb) yüklenmez; " +
                 "daha önce yüklenmiş kopyalar sunucuda kalır. " +
                 "Artımlı çalışır ve Wi‑Fi gelince arka planda devam eder. " +

@@ -311,7 +311,7 @@ func Migrate(ctx context.Context, db *pgxpool.Pool, freeQuotaBytes int64, device
 		// blind_key is an HMAC index so no client identifier is stored raw.
 		`create table if not exists personal_backup_items (
 			user_id uuid not null references users(id) on delete cascade,
-			kind text not null check (kind in ('contacts', 'sms')),
+			kind text not null check (kind in ('contacts', 'sms', 'calls', 'app_usage')),
 			blind_key text not null,
 			revision bigint not null default 0,
 			content_hash text not null default '',
@@ -325,7 +325,7 @@ func Migrate(ctx context.Context, db *pgxpool.Pool, freeQuotaBytes int64, device
 			on personal_backup_items(user_id, kind, updated_at)`,
 		`create table if not exists personal_backup_syncs (
 			user_id uuid not null references users(id) on delete cascade,
-			kind text not null check (kind in ('contacts', 'sms')),
+			kind text not null check (kind in ('contacts', 'sms', 'calls', 'app_usage')),
 			device_id text not null default '',
 			last_sync_at timestamptz not null default now(),
 			last_items int not null default 0,
@@ -333,6 +333,14 @@ func Migrate(ctx context.Context, db *pgxpool.Pool, freeQuotaBytes int64, device
 			total_items int not null default 0,
 			primary key (user_id, kind, device_id)
 		)`,
+		// 0.16.2: call log + daily app usage share the same encrypted store.
+		// Existing installs still carry the old two-kind check; replace it.
+		`alter table personal_backup_items drop constraint if exists personal_backup_items_kind_check`,
+		`alter table personal_backup_items add constraint personal_backup_items_kind_check
+			check (kind in ('contacts', 'sms', 'calls', 'app_usage'))`,
+		`alter table personal_backup_syncs drop constraint if exists personal_backup_syncs_kind_check`,
+		`alter table personal_backup_syncs add constraint personal_backup_syncs_kind_check
+			check (kind in ('contacts', 'sms', 'calls', 'app_usage'))`,
 		// Encrypted LocalTel IP-phone / SIP provider configuration per user.
 		`create table if not exists localtel_configs (
 			user_id uuid primary key references users(id) on delete cascade,

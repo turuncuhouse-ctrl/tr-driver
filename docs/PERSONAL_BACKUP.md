@@ -1,22 +1,30 @@
-# Rehber ve SMS yedeği (kişisel sigorta yedeği)
+# Rehber, SMS, arama kaydı ve kullanım günlüğü (kişisel sigorta yedeği)
 
 Telefon kaybolduğunda / bozulduğunda kişileri ve SMS'leri geri yükleyebilmek için
-Android istemci, rehberini ve mesajlarını **kendi sunucunuza** yedekler. Bu belge
+Android istemci rehberini, mesajlarını ve arama kayıtlarını **kendi sunucunuza**
+yedekler; isteğe bağlı olarak günlük uygulama kullanımını da kaydeder (0.16.2). Bu belge
 sunucu API'sini, şifreleme modelini ve istemci davranışını anlatır.
 
-Kapsam dışı: arama kaydı, medya (medya için bkz. [BACKUP.md](BACKUP.md) sunucu
+Kapsam dışı: medya (medya için bkz. [BACKUP.md](BACKUP.md) sunucu
 yedekleri ve Android galeri yedeği), ofis dosyası düzenleme.
 
 ## Kurallar (istemci)
 
 | Kural | Uygulama |
 | --- | --- |
-| Yalnız Wi‑Fi | `UploadNetworkGate` — mobil veri ile rehber/SMS yedeği yok |
-| Daima arka planda | `TrKeepAliveService` (kalıcı FGS) + `GalleryBackupWorker` (WorkManager yedeği) aynı döngüyü paylaşır |
-| Wi‑Fi gelince devam | Ağ callback'i + 15 dk watchdog + `WifiBackupWatcher` |
+| Her ağda (0.16.2) | Kişisel veri küçük olduğu için Wi‑Fi **veya mobil veri** ile gider; medya yedeği yalnız Wi‑Fi kalır |
+| Anında, sessiz | `TrKeepAliveService` içinde ayrı döngü (`superviseComms`): rehber/SMS/arama değişikliği ContentObserver ile ~3 sn içinde gönderilir, bildirim göstermez; medya kilidinden bağımsız kendi kilidi vardır |
+| Daima arka planda | Kalıcı FGS + `PersonalBackupWorker` (yalnız “bağlı ağ” kısıtlı WorkManager, 15 dk) + pil optimizasyonu yönlendirmesi |
+| Kullanım günlüğü | `UsageStatsManager` olaylarından uygulama × gün satırı (açılış, ön plan süresi); en fazla 15 dk'da bir gönderilir; silme çıkarımı yapılmaz |
 | Hız sınırı | Medya yükleme hız sınırı (`UploadBandwidthLimiter`) değişmedi; rehber/SMS küçük partiler hâlinde ve partiler arasında 1.2 sn beklemeyle gönderilir |
 | Açık rıza | Anahtarlar varsayılan kapalı; izin öncesi açıklama diyaloğu, sonra sistem izin penceresi |
 | PII loglanmaz | İstemci yalnızca hata sınıfını loglar; sunucu istek gövdesini hiç loglamaz |
+
+Arama kaydı `CallLog.Calls` üzerinden (numara, kayıtlı ad, tarih, süre, tür,
+yeni mi, konum metni); kullanım günlüğü `UsageStatsManager.queryEvents` ile bugün
+ve dün için (`day`, `packageName`, `label`, `opens`, `foregroundMs`,
+`firstUsedMs`, `lastUsedMs`) okunur. Web panelinde **Telefon yedeği** bölümü dört
+türü de listeler.
 
 İstemci rehberi `ContactsContract` üzerinden (ad, telefon, e‑posta, adres, kurum,
 not, takma ad, doğum günü, web sitesi, yıldız), SMS'i `content://sms` üzerinden
@@ -32,8 +40,10 @@ ve **yalnızca çağıranın kendi kayıtlarını** döndürür.
 | `GET` | `/api/personal-backup/status` | Tür başına kayıt sayısı ve son eşitleme zamanı |
 | `POST` | `/api/personal-backup/contacts` | Artımlı kişi gönderimi |
 | `POST` | `/api/personal-backup/sms` | Artımlı SMS gönderimi |
-| `GET` | `/api/personal-backup/{contacts,sms}` | Geri yükleme listesi (`since`, `after`, `limit`) |
-| `DELETE` | `/api/personal-backup/{contacts,sms}` | Kullanıcının o türdeki tüm kayıtlarını siler |
+| `POST` | `/api/personal-backup/calls` | Artımlı arama kaydı gönderimi (0.16.2) |
+| `POST` | `/api/personal-backup/app_usage` | Günlük uygulama kullanımı (0.16.2) |
+| `GET` | `/api/personal-backup/{contacts,sms,calls,app_usage}` | Geri yükleme listesi (`since`, `after`, `limit`) |
+| `DELETE` | `/api/personal-backup/{contacts,sms,calls,app_usage}` | Kullanıcının o türdeki tüm kayıtlarını siler |
 
 ### Artımlı gönderim
 
@@ -103,7 +113,8 @@ döndürür; `nextAfter` boşsa liste bitti.
 
 ## Yasal not
 
-SMS'e erişim (`READ_SMS`) Google Play'de kısıtlı bir izindir. Bu uygulama kendi
+SMS (`READ_SMS`) ve arama kaydı (`READ_CALL_LOG`) erişimi Google Play'de kısıtlı
+izinlerdir; kullanım günlüğü `PACKAGE_USAGE_STATS` özel erişimi ister. Bu uygulama kendi
 APK'nızı yan yükleyerek (sideload) kullanılmak üzere tasarlanmıştır; Play
 Store'da yayınlayacaksanız izin beyanı gerekir. Kullanıcı yalnızca kendi
 cihazındaki kendi verisini yedekler.

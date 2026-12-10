@@ -1,10 +1,18 @@
 package net.neciparmagan.trdriver.data
 
+import android.app.usage.UsageEvents
+import android.app.usage.UsageStatsManager
 import android.content.Context
+import android.content.Intent
 import android.database.Cursor
+import android.provider.CallLog
 import android.provider.ContactsContract
 import android.provider.Telephony
 import android.util.Log
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
 
 /**
  * One record read from the phone, ready to be diffed and pushed.
@@ -362,3 +370,280 @@ object SmsBackupSource {
         Telephony.Sms.SUBJECT,
     )
 }
+
+
+/** Reads the phone call log into immutable, content-hashed records (0.16.2). */
+object CallLogBackupSource {
+    private const val TAG = "CallLogBackup"
+    private const val MAX_FIELD_CHARS = 200
+
+    fun read(
+        context: Context,
+        skipIfUnchanged: (String, String) -> Boolean = { _, _ -> false },
+    ): ScanResult {
+        if (!CommsAccess.hasCallLogAccess(context)) {
+            return ScanResult(records = emptyList(), complete = false)
+        }
+        val records = ArrayList<ScannedRecord>()
+        val keys = HashSet<String>()
+        var complete = true
+        var oversized = 0
+        var unchanged = 0
+        try {
+            context.contentResolver.query(
+                CallLog.Calls.CONTENT_URI,
+                CALL_PROJECTION,
+                null,
+                null,
+                null,
+            )?.use { cursor ->
+                while (cursor.moveToNext()) {
+                    val id = cursor.getLong(0)
+                    val number = (if (cursor.isNull(1)) "" else cursor.getString(1).orEmpty())
+                        .trim().take(MAX_FIELD_CHARS)
+                    val name = (if (cursor.isNull(2)) "" else cursor.getString(2).orEmpty())
+                        .trim().take(MAX_FIELD_CHARS)
+                    val dateMs = if (cursor.isNull(3)) 0L else cursor.getLong(3)
+                    val durationSec = if (cursor.isNull(4)) 0L else cursor.getLong(4)
+                    val type = callTypeName(if (cursor.isNull(5)) 0 else cursor.getInt(5))
+                    val isNew = !cursor.isNull(6) && cursor.getInt(6) != 0
+                    val geocoded = (if (cursor.isNull(7)) "" else cursor.getString(7).orEmpty())
+                        .trim().take(MAX_FIELD_CHARS)
+                    if (dateMs <= 0L) continue
+                    val key = PersonalBackupPolicy.callKey(id, dateMs, number)
+                    keys.add(key)
+                    val payload = PersonalBackupCodec.encodeCall(
+                        CallLogBackupRecord(
+                            number = number,
+                            name = name,
+                            dateMs = dateMs,
+                            durationSec = durationSec.coerceAtLeast(0L),
+                            type = type,
+                            isNew = isNew,
+                            geocoded = geocoded,
+                        ),
+                    )
+                    if (!PersonalBackupPolicy.allowsItem(
+                            PersonalBackupPolicy.KIND_CALLS,
+                            payload.toByteArray(Charsets.UTF_8).size,
+                        )
+                    ) {
+                        oversized++
+                        continue
+                    }
+                    val hash = PersonalBackupPolicy.contentHash(payload)
+                    if (skipIfUnchanged(key, hash)) {
+                        unchanged++
+                        continue
+                    }
+                    records.add(ScannedRecord(key = key, revision = dateMs, hash = hash, dataJson = payload))
+                }
+            } ?: run { complete = false }
+        } catch (e: Exception) {
+            Log.w(TAG, "call log query failed: " + e.javaClass.simpleName)
+            complete = false
+        }
+        return ScanResult(
+            records = records,
+            complete = complete,
+            skippedOversized = oversized,
+            unchanged = unchanged,
+            keys = keys,
+        )
+    }
+
+    // Literal values keep this independent of the API level that named them.
+    private fun callTypeName(type: Int): String = when (type) {
+        1 -> "incoming"
+        2 -> "outgoing"
+        3 -> "missed"
+        4 -> "voicemail"
+        5 -> "rejected"
+        6 -> "blocked"
+        7 -> "answered_externally"
+        else -> "incoming"
+    }
+
+    private val CALL_PROJECTION = arrayOf(
+        CallLog.Calls._ID,
+        CallLog.Calls.NUMBER,
+        CallLog.Calls.CACHED_NAME,
+        CallLog.Calls.DATE,
+        CallLog.Calls.DURATION,
+        CallLog.Calls.TYPE,
+        CallLog.Calls.NEW,
+        CallLog.Calls.GEOCODED_LOCATION,
+    )
+}
+
+/**
+ * Builds one usage row per app per local day from UsageStatsManager events
+ * (0.16.2). Needs the special "Kullanım erişimi" app-op; only package name,
+ * label, open count and foreground time are recorded.
+ */
+object AppUsageBackupSource {
+    private const val TAG = "AppUsageBackup"
+
+    // UsageEvents.Event constants as literals (ACTIVITY_* names are API 29+).
+    private const val EVENT_RESUMED = 1
+    private const val EVENT_PAUSED = 2
+    private const val EVENT_STOPPED = 23
+    private const val EVENT_SCREEN_OFF = 16
+    private const val EVENT_KEYGUARD_SHOWN = 17
+
+    /** Coming back to the same app within this gap is the same "open". */
+    private const val SAME_OPEN_GAP_MS = 2_000L
+
+    private class Acc {
+        var opens = 0
+        var foregroundMs = 0L
+        var firstUsedMs = 0L
+        var lastUsedMs = 0L
+    }
+
+    fun read(
+        context: Context,
+        skipIfUnchanged: (String, String) -> Boolean = { _, _ -> false },
+        nowMs: Long = System.currentTimeMillis(),
+    ): ScanResult {
+        if (!CommsAccess.hasUsageAccess(context)) {
+            return ScanResult(records = emptyList(), complete = false)
+        }
+        val usm = context.getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager
+            ?: return ScanResult(records = emptyList(), complete = false)
+
+        val start = Calendar.getInstance().apply {
+            timeInMillis = nowMs
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+            add(Calendar.DAY_OF_YEAR, -(PersonalBackupPolicy.APP_USAGE_DAYS - 1))
+        }.timeInMillis
+
+        val dayFormat = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+        val ignored = ignoredPackages(context)
+        val accs = HashMap<String, Acc>() // "day|package"
+        fun acc(day: String, pkg: String): Acc = accs.getOrPut(day + "|" + pkg) { Acc() }
+        fun dayOf(ts: Long): String = dayFormat.format(Date(ts))
+        fun nextMidnight(ts: Long): Long = Calendar.getInstance().apply {
+            timeInMillis = ts
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+            add(Calendar.DAY_OF_YEAR, 1)
+        }.timeInMillis
+        fun addForeground(pkg: String, fromMs: Long, toMs: Long) {
+            var from = maxOf(fromMs, start)
+            while (from < toMs) {
+                val segmentEnd = minOf(toMs, nextMidnight(from))
+                val a = acc(dayOf(from), pkg)
+                a.foregroundMs += segmentEnd - from
+                if (segmentEnd > a.lastUsedMs) a.lastUsedMs = segmentEnd
+                if (a.firstUsedMs == 0L || from < a.firstUsedMs) a.firstUsedMs = from
+                from = segmentEnd
+            }
+        }
+
+        var complete = true
+        val resumedAt = HashMap<String, Long>()
+        val pausedAt = HashMap<String, Long>()
+        var lastResumedPkg: String? = null
+        try {
+            val events = usm.queryEvents(start, nowMs)
+            val event = UsageEvents.Event()
+            while (events.hasNextEvent()) {
+                events.getNextEvent(event)
+                val ts = event.timeStamp
+                when (event.eventType) {
+                    EVENT_SCREEN_OFF, EVENT_KEYGUARD_SHOWN -> {
+                        // Close every open session: the screen is off.
+                        for ((pkg, from) in resumedAt) {
+                            addForeground(pkg, from, ts)
+                            pausedAt[pkg] = ts
+                        }
+                        resumedAt.clear()
+                        lastResumedPkg = null
+                    }
+                    EVENT_RESUMED -> {
+                        val pkg = event.packageName ?: continue
+                        if (pkg in ignored) continue
+                        val pausedGap = pausedAt[pkg]?.let { ts - it } ?: Long.MAX_VALUE
+                        if (pkg != lastResumedPkg || pausedGap > SAME_OPEN_GAP_MS) {
+                            val a = acc(dayOf(ts), pkg)
+                            a.opens++
+                            if (a.firstUsedMs == 0L || ts < a.firstUsedMs) a.firstUsedMs = ts
+                            if (ts > a.lastUsedMs) a.lastUsedMs = ts
+                        }
+                        lastResumedPkg = pkg
+                        if (!resumedAt.containsKey(pkg)) resumedAt[pkg] = ts
+                    }
+                    EVENT_PAUSED, EVENT_STOPPED -> {
+                        val pkg = event.packageName ?: continue
+                        val from = resumedAt.remove(pkg) ?: continue
+                        addForeground(pkg, from, ts)
+                        pausedAt[pkg] = ts
+                    }
+                }
+            }
+            // Apps still on screen count up to now.
+            for ((pkg, from) in resumedAt) addForeground(pkg, from, nowMs)
+        } catch (e: Exception) {
+            Log.w(TAG, "usage query failed: " + e.javaClass.simpleName)
+            complete = false
+        }
+
+        val pm = context.packageManager
+        val labels = HashMap<String, String>()
+        fun labelOf(pkg: String): String = labels.getOrPut(pkg) {
+            runCatching {
+                pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
+            }.getOrDefault("").trim().take(120)
+        }
+
+        val records = ArrayList<ScannedRecord>(accs.size)
+        val keys = HashSet<String>(accs.size)
+        var unchanged = 0
+        for ((id, a) in accs) {
+            if (a.opens <= 0 && a.foregroundMs < 1_000L) continue
+            val sep = id.indexOf('|')
+            val day = id.substring(0, sep)
+            val pkg = id.substring(sep + 1)
+            val key = PersonalBackupPolicy.appUsageKey(day, pkg)
+            keys.add(key)
+            val payload = PersonalBackupCodec.encodeUsage(
+                AppUsageBackupRecord(
+                    day = day,
+                    packageName = pkg,
+                    label = labelOf(pkg),
+                    opens = a.opens,
+                    foregroundMs = a.foregroundMs,
+                    firstUsedMs = a.firstUsedMs,
+                    lastUsedMs = a.lastUsedMs,
+                ),
+            )
+            val hash = PersonalBackupPolicy.contentHash(payload)
+            if (skipIfUnchanged(key, hash)) {
+                unchanged++
+                continue
+            }
+            records.add(ScannedRecord(key = key, revision = a.lastUsedMs, hash = hash, dataJson = payload))
+        }
+        return ScanResult(records = records, complete = complete, unchanged = unchanged, keys = keys)
+    }
+
+    /** Home screen and system UI are not "apps the user opened". */
+    private fun ignoredPackages(context: Context): Set<String> {
+        val out = HashSet<String>()
+        out.add("com.android.systemui")
+        runCatching {
+            val home = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+            context.packageManager.queryIntentActivities(home, 0).forEach { info ->
+                info.activityInfo?.packageName?.let { out.add(it) }
+            }
+        }
+        return out
+    }
+}
+
