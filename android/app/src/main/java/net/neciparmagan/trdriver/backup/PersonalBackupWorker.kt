@@ -27,6 +27,11 @@ class PersonalBackupWorker(
         if (!session.isLoggedIn || !session.anyCommsBackupEnabled()) {
             return Result.success()
         }
+        // 0.16.3: a content-URI triggered run re-arms itself so the next new
+        // SMS / call / contact edit fires again, even with the service dead.
+        if (tags.contains(BackupController.TAG_PERSONAL_CONTENT)) {
+            BackupController.armPersonalContentTrigger(app, rearm = true)
+        }
         if (TrKeepAliveService.running) {
             // The service owns the work; just wake its comms loop.
             PersonalBackupTrigger.request()

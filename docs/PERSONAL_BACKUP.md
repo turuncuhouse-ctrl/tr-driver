@@ -118,3 +118,18 @@ izinlerdir; kullanım günlüğü `PACKAGE_USAGE_STATS` özel erişimi ister. Bu
 APK'nızı yan yükleyerek (sideload) kullanılmak üzere tasarlanmıştır; Play
 Store'da yayınlayacaksanız izin beyanı gerekir. Kullanıcı yalnızca kendi
 cihazındaki kendi verisini yedekler.
+
+
+## 0.16.3 — her ağda anında yedek ve kalıcılık
+
+- Kişisel yedek (rehber, SMS, arama kaydı, kullanım) hiçbir yolda Wi‑Fi işçisine bağlı değildir:
+  servis ayaktayken kendi döngüsü, servis yokken `trdriver_personal_now` (her ağ, hemen),
+  `trdriver_personal_content` (SMS/arama/rehber sağlayıcı tetikleyicisi, her ağ, kendini yeniden kurar)
+  ve 15 dk'lık `trdriver_personal_periodic` çalışır.
+- Medya yedeği `UNMETERED` (yalnız Wi‑Fi) kalır.
+- Kalıcılık: `START_STICKY` + `onTaskRemoved`/`onDestroy` yeniden başlatma alarmı + ağ kısıtsız
+  `trdriver_keepalive_watchdog` + açılış/güncelleme alıcıları. Android 12+ arka plandan ön plan servisi
+  başlatmaya yalnızca pil optimizasyonu muafiyeti varsa izin verir; yoksa WorkManager yedekleri devreye girer.
+  Ayarlar'dan "Zorla durdur" yapılırsa Android tüm tetikleyicileri kullanıcı uygulamayı açana kadar durdurur.
+- Kalıcı bildirim `trdriver_keepalive_silent` kanalında (`IMPORTANCE_MIN`, sessiz).
+- Web: Telefon yedeği ekranında tür, tarih aralığı, sıralama ve metin filtresi.

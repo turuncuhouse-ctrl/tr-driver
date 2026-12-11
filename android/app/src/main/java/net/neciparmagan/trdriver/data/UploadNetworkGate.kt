@@ -108,7 +108,7 @@ object UploadNetworkGate {
     fun workManagerNetworkType(session: SessionStore): NetworkType = NetworkType.UNMETERED
 
     fun networkPolicyLabel(session: SessionStore): String =
-        "yedek: yalnız Wi‑Fi · uygulama: mobil veri OK"
+        "medya yedeği: yalnız Wi‑Fi · rehber/SMS/arama/kullanım: her ağ"
 
     /**
      * Never bind the whole process to one network. That hijacks WhatsApp / gallery

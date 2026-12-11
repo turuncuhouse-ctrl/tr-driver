@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.16.3 — Hata düzeltmeleri ve iyileştirmeler
+
+Uygulama içi güncelleme notu: "Hata düzeltmeleri ve iyileştirmeler".
+
+### Fixed
+- **Rehber/SMS/arama/kullanım yedeği bazı durumlarda yine Wi‑Fi bekliyordu.** 0.16.2'de kişisel yedek döngüsü her ağda çalışıyordu ama yalnızca kalıcı arka plan servisi ayaktayken. Servis sistem tarafından kapatılıp Android 12+ arka plandan yeniden başlatmayı reddedince yedek, yalnız Wi‑Fi'da çalışan medya işçisine (`UNMETERED`) devrediliyordu; mobil veride 15 dk'lık işçi de Doze'da gecikiyordu. Ayrıca ayarlardaki **Yedekle** düğmesi mobil veride tamamen engelliyor ve durum satırı "Wi‑Fi bekleniyor" diyordu.
+  - Servis başlatılamadığında hemen `CONNECTED` (her ağ) kişisel yedek işi kuyruğa alınır.
+  - SMS, arama kaydı ve rehber sağlayıcılarına WorkManager içerik tetikleyicisi (content URI trigger) eklendi: yeni SMS/arama/kişi değişikliği uygulama kapalıyken bile saniyeler içinde her ağda yedeklenir.
+  - Medya işçisi içinde kalan kişisel iş artık her ağda devam eder (`schedulePersonalContinue`).
+  - **Yedekle** düğmesi mobil veride rehber/SMS/arama/kullanımı hemen gönderir; medya Wi‑Fi bekler.
+- Medya (fotoğraf, video, ses, dosya) yedeği **yalnız Wi‑Fi** olarak aynen kalır.
+
+### Added
+- Arka planda kalıcılık: son uygulamalardan kaydırınca (`onTaskRemoved`) veya sistem servisi kapatınca (`onDestroy`) `AlarmManager.setAndAllowWhileIdle` ile tek seferlik yeniden başlatma; ağ kısıtı olmayan 15 dk'lık `KeepAliveWatchdogWorker` bekçisi (mobil veride ve çevrimdışıyken de çalışır). Mevcut `START_STICKY`, `dataSync` ön plan servisi ve açılış/güncelleme alıcıları korunur.
+- Kalıcı bildirim yeni **sessiz kanalda** (`IMPORTANCE_MIN`): ses, titreşim, rozet ve kilit ekranı gösterimi yok.
+- Web **Telefon yedeği**: "Tümü" zaman çizelgesi, tür filtresi, tarih aralığı (Bugün, Son 7 gün, Son 30 gün, özel başlangıç–bitiş), en yeni/en eski sıralama, metin arama, her satırda net tarih/saat ve tüm sayfaların otomatik yüklenmesi.
+
+### Changed
+- Sürüm `0.16.3`, Android `versionCode` `55`. Release manifest notu genel: "Hata düzeltmeleri ve iyileştirmeler".
+
 ## 0.16.2 — Kişisel yedek düzeltmeleri ve iyileştirmeler
 
 ### Fixed

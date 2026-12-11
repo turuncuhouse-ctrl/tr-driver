@@ -69,7 +69,8 @@ class GalleryBackupWorker(
                 val comms = PersonalBackupEngine.runBatch(app, isStopped = { isStopped })
                 session.lastBackupHeartbeatAt = System.currentTimeMillis()
                 if (comms.morePending) {
-                    BackupController.scheduleContinue(app, 5L)
+                    // Any-network worker: the rest must not wait for Wi-Fi again.
+                    BackupController.schedulePersonalContinue(app, 5L)
                 }
             }
             Result.success()
