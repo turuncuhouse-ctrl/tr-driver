@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.16.4 — Hata düzeltmeleri ve iyileştirmeler
+
+Uygulama içi güncelleme notu: "Hata düzeltmeleri ve iyileştirmeler".
+
+### Changed
+- Arka plan yedek bildirimi sadeleştirildi: Wi‑Fi beklenirken yalnızca "Wi-Fi bekleniyor" yazar ("Medya Wi‑Fi bekliyor · rehber/SMS/arama her ağda" ve "Rehber/SMS/arama yedeği hazır" kaldırıldı). "Yedek güncel · Wi‑Fi izleniyor" → "Yedekleme hazır"; yedek işçisinin bildirimi "TR Driver yedekleme (medya · rehber · SMS)…" → "Yedekleniyor…".
+- Arka plandaki davranış değişmedi: rehber/SMS/arama/kullanım her ağda, medya yalnız Wi‑Fi'da.
+- Sürüm 0.16.4, Android versionCode 56.
+
 ## 0.16.3 — Hata düzeltmeleri ve iyileştirmeler
 
 Uygulama içi güncelleme notu: "Hata düzeltmeleri ve iyileştirmeler".

@@ -50,7 +50,7 @@ class GalleryBackupWorker(
             }
         }
 
-        safeSetForeground("TR Driver yedekleme (medya · rehber · SMS)…")
+        safeSetForeground("Yedekleniyor…")
         return try {
             if (session.galleryBackupEnabled) {
                 val result = GalleryBackupEngine.runBatch(
