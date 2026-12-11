@@ -19,6 +19,7 @@ import com.google.android.material.switchmaterial.SwitchMaterial
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import net.neciparmagan.trdriver.backup.BackupController
 import net.neciparmagan.trdriver.backup.GalleryBackupEngine
 import net.neciparmagan.trdriver.backup.GalleryBackupWorker
 import net.neciparmagan.trdriver.backup.OemPowerHelper
@@ -390,11 +391,25 @@ class BackupSettingsActivity : AppCompatActivity() {
                 return@setOnClickListener
             }
             if (!UploadNetworkGate.isWifi(this)) {
-                Toast.makeText(
-                    this,
-                    "Wi‑Fi gerekli. Mobil veri ile yedekleme kapalı; Wi‑Fi’ye bağlanınca devam eder.",
-                    Toast.LENGTH_LONG,
-                ).show()
+                if (session.anyCommsBackupEnabled() && UploadNetworkGate.hasInternet(this)) {
+                    // 0.16.3: rehber/SMS/arama/kullanım mobil veride de hemen gider;
+                    // yalnız medya Wi‑Fi bekler.
+                    BackupController.ensure(this, startForegroundService = true)
+                    BackupController.schedulePersonalNow(this)
+                    BackupController.requestKick()
+                    Toast.makeText(
+                        this,
+                        "Rehber, SMS, arama ve kullanım kaydı yedekleniyor. Medya Wi‑Fi’de devam eder.",
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                    refreshStatus()
+                } else {
+                    Toast.makeText(
+                        this,
+                        "Medya yedeği için Wi‑Fi gerekli; Wi‑Fi’ye bağlanınca devam eder.",
+                        Toast.LENGTH_LONG,
+                    ).show()
+                }
                 return@setOnClickListener
             }
             if (session.galleryBackupEnabled) {
@@ -878,7 +893,11 @@ class BackupSettingsActivity : AppCompatActivity() {
         val freeable = UploadedMediaDb(this).countNotFreed()
         val oem = if (OemPowerHelper.isXiaomiFamily()) " · Xiaomi/HyperOS" else ""
         val partial = if (MediaAccess.hasPartialMediaAccess(this)) " · ⚠ sınırlı galeri" else ""
-        val wifiNow = if (UploadNetworkGate.isWifi(this)) " · Wi‑Fi bağlı" else " · Wi‑Fi bekleniyor"
+        val wifiNow = when {
+            UploadNetworkGate.isWifi(this) -> " · Wi‑Fi bağlı"
+            UploadNetworkGate.hasInternet(this) -> " · mobil veri: rehber/SMS/arama yedekleniyor, medya Wi‑Fi bekliyor"
+            else -> " · ağ bekleniyor"
+        }
         val fgs = if (!session.anyBackupEnabled()) {
             "Arka plan: kapalı"
         } else if (TrKeepAliveService.running) {

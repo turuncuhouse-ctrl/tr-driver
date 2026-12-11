@@ -325,6 +325,9 @@
             </intent-filter>
         </receiver>
         <receiver
+            android:name=".backup.KeepAliveRestartReceiver"
+            android:exported="false" />
+        <receiver
             android:name=".sms.SmsDeliverReceiver"
             android:permission="android.permission.BROADCAST_SMS"
             android:exported="true">

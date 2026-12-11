@@ -62,19 +62,17 @@ class TrKeepAliveService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
+            stopRequested = true
             loop?.cancel()
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
             return START_NOT_STICKY
         }
 
-        BackupNotifications.ensureChannel(this)
+        stopRequested = false
+        BackupNotifications.ensureKeepAliveChannel(this)
         val started = try {
-            val n = BackupNotifications.build(
-                this,
-                "TR Driver yedek",
-                "Arka planda hazır · medya yalnız Wi‑Fi",
-            )
+            val n = BackupNotifications.buildKeepAlive(this, "Arka planda çalışıyor")
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 startForeground(
                     BackupNotifications.KEEPALIVE_NOTIFICATION_ID,
@@ -91,7 +89,10 @@ class TrKeepAliveService : Service() {
         }
         if (!started) {
             // Android 12+ background FGS restriction: let WorkManager handle the batch.
+            // Contacts / SMS / calls must not wait for the Wi-Fi-only media worker.
             BackupController.scheduleContinue(this, 15L)
+            BackupController.schedulePersonalNow(this)
+            stopRequested = true
             stopSelf()
             return START_NOT_STICKY
         }
@@ -121,6 +122,7 @@ class TrKeepAliveService : Service() {
             val session = SessionStore(app)
             if (!session.isLoggedIn || !session.anyBackupEnabled()) {
                 Log.i(TAG, "backup disabled — stopping keep-alive")
+                stopRequested = true
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
                 return
@@ -263,7 +265,7 @@ class TrKeepAliveService : Service() {
             val nm = getSystemService(NOTIFICATION_SERVICE) as android.app.NotificationManager
             nm.notify(
                 BackupNotifications.KEEPALIVE_NOTIFICATION_ID,
-                BackupNotifications.build(this, "TR Driver yedek", text),
+                BackupNotifications.buildKeepAlive(this, text),
             )
         }
     }
@@ -400,7 +402,29 @@ class TrKeepAliveService : Service() {
         wakeLock = null
     }
 
+    /**
+     * Swiped away from recents (0.16.3): many OEM builds kill the whole process
+     * right after this callback, and START_STICKY alone is not always honoured.
+     * Arm a one-shot restart alarm so the service comes back by itself.
+     */
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        if (shouldStayAlive()) {
+            KeepAliveRestarter.schedule(applicationContext, RESTART_AFTER_TASK_REMOVED_MS)
+        }
+        super.onTaskRemoved(rootIntent)
+    }
+
+    private fun shouldStayAlive(): Boolean {
+        if (stopRequested) return false
+        val session = SessionStore(applicationContext)
+        return session.isLoggedIn && session.anyBackupEnabled()
+    }
+
     override fun onDestroy() {
+        if (shouldStayAlive()) {
+            // Killed by the system / OEM task cleaner, not by our own stop path.
+            KeepAliveRestarter.schedule(applicationContext, RESTART_AFTER_DESTROY_MS)
+        }
         loop?.cancel()
         scope.cancel()
         unregisterNetworkCallback()
@@ -412,8 +436,13 @@ class TrKeepAliveService : Service() {
         super.onDestroy()
     }
 
+    @Volatile
+    private var stopRequested = false
+
     companion object {
         private const val TAG = "TrKeepAlive"
+        private const val RESTART_AFTER_TASK_REMOVED_MS = 1_500L
+        private const val RESTART_AFTER_DESTROY_MS = 5_000L
         private const val ACTION_STOP = "trdriver.backup.stop"
         private const val WAKE_LOCK_TAG = "trdriver:gallery-backup"
         private const val WAKE_LOCK_TIMEOUT_MS = 10L * 60L * 1000L
@@ -450,6 +479,8 @@ class TrKeepAliveService : Service() {
                 // still runs, and the next user-visible launch re-arms the service.
                 Log.w(TAG, "keep-alive start refused, using WorkManager fallback", e)
                 BackupController.scheduleContinue(app, 15L)
+                // Small comms rows go out on any network right away.
+                BackupController.schedulePersonalNow(app)
             }
         }
 

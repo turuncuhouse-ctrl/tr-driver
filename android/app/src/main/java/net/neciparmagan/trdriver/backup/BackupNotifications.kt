@@ -21,6 +21,61 @@ object BackupNotifications {
     const val HEALTH_NOTIFICATION_ID = 4107
     const val HEALTH_CHANNEL_ID = "trdriver_backup_health"
 
+    /**
+     * 0.16.3: the persistent keep-alive notification lives on its own
+     * IMPORTANCE_MIN channel (no sound, no vibration, no status-bar icon,
+     * no badge). Android 8+ still requires a foreground-service notification;
+     * this keeps it as quiet as the OS allows. A new channel id is needed
+     * because an existing channel's importance can never be lowered by code.
+     */
+    const val KEEPALIVE_CHANNEL_ID = "trdriver_keepalive_silent"
+
+    fun ensureKeepAliveChannel(context: Context) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        val nm = context.getSystemService(NotificationManager::class.java) ?: return
+        nm.createNotificationChannel(
+            NotificationChannel(
+                KEEPALIVE_CHANNEL_ID,
+                "Arka plan (sessiz)",
+                NotificationManager.IMPORTANCE_MIN,
+            ).apply {
+                description = "TR Driver arka planda açık kalır; ses, titreşim ve uyarı yok"
+                setShowBadge(false)
+                enableVibration(false)
+                enableLights(false)
+                setSound(null, null)
+                lockscreenVisibility = Notification.VISIBILITY_SECRET
+            },
+        )
+    }
+
+    /** Silent, minimum-priority notification for the keep-alive foreground service. */
+    fun buildKeepAlive(context: Context, text: String): Notification {
+        ensureKeepAliveChannel(context)
+        val open = PendingIntent.getActivity(
+            context,
+            0,
+            Intent(context, BackupSettingsActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        return NotificationCompat.Builder(context, KEEPALIVE_CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_stat_backup)
+            .setContentTitle("TR Driver")
+            .setContentText(text)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setSilent(true)
+            .setShowWhen(false)
+            .setPriority(NotificationCompat.PRIORITY_MIN)
+            .setCategory(NotificationCompat.CATEGORY_SERVICE)
+            .setVisibility(NotificationCompat.VISIBILITY_SECRET)
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_DEFERRED)
+            .setContentIntent(open)
+            .build()
+    }
+
     fun ensureChannel(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val nm = context.getSystemService(NotificationManager::class.java)
