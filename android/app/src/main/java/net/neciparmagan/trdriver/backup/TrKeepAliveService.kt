@@ -133,13 +133,8 @@ class TrKeepAliveService : Service() {
 
             if (!UploadNetworkGate.isWifi(app)) {
                 // Only media waits for Wi-Fi; contacts/SMS/calls run in superviseComms().
-                notify(
-                    if (session.galleryBackupEnabled) {
-                        "Medya Wi‑Fi bekliyor · rehber/SMS/arama her ağda"
-                    } else {
-                        "Rehber/SMS/arama yedeği hazır"
-                    },
-                )
+                // 0.16.4: plain text only; what runs on which network is not shown.
+                notify(if (session.galleryBackupEnabled) "Wi-Fi bekleniyor" else "Yedekleme hazır")
                 // Wake immediately when Wi-Fi returns, or after the watchdog timeout.
                 BackupController.awaitWake(WATCHDOG_MS)
                 continue
@@ -176,7 +171,7 @@ class TrKeepAliveService : Service() {
                 BackupVerifier.verifyIfDue(app)
             }
             BackupStatusWidget.refreshAll(app)
-            notify("Yedek güncel · Wi‑Fi izleniyor")
+            notify("Yedekleme hazır")
             // Idle: new media, Wi-Fi change, manual kick, or watchdog. No busy polling.
             BackupController.awaitWake(WATCHDOG_MS)
             BackupController.ensure(app) // re-arm WorkManager after every cycle
