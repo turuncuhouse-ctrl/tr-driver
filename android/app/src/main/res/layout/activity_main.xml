@@ -457,11 +457,25 @@
                 android:textStyle="bold" />
 
             <Button
+                android:id="@+id/btnMiniPrev"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:minWidth="0dp"
+                android:text="⏮" />
+
+            <Button
                 android:id="@+id/btnMiniToggle"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:minWidth="0dp"
                 android:text="▶" />
+
+            <Button
+                android:id="@+id/btnMiniNext"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:minWidth="0dp"
+                android:text="⏭" />
 
             <Button
                 android:id="@+id/btnMiniOpen"
@@ -515,13 +529,13 @@
                 android:textSize="11sp" />
 
             <Button
-                android:id="@+id/navStarred"
+                android:id="@+id/navMusic"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
                 android:background="@android:color/transparent"
                 android:maxLines="2"
-                android:text="Yıldızlı"
+                android:text="Müzik"
                 android:textColor="@color/tr_ink"
                 android:textSize="11sp" />
 

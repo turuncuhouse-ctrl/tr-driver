@@ -11,8 +11,13 @@ import android.os.Looper
 import android.widget.Button
 import android.widget.SeekBar
 import android.widget.TextView
+import android.widget.Toast
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
-import androidx.core.content.ContextCompat
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.launch
+import net.neciparmagan.trdriver.data.MusicApi
+import net.neciparmagan.trdriver.data.SessionStore
 
 class PlayerActivity : AppCompatActivity() {
     private val handler = Handler(Looper.getMainLooper())
@@ -22,11 +27,16 @@ class PlayerActivity : AppCompatActivity() {
     private lateinit var posView: TextView
     private lateinit var durView: TextView
     private lateinit var toggle: Button
+    private lateinit var shuffleBtn: Button
+    private lateinit var repeatBtn: Button
+    private lateinit var likeBtn: Button
+    private lateinit var queueView: TextView
+    private var userSeeking = false
 
     private val tick = object : Runnable {
         override fun run() {
             refreshUi()
-            handler.postDelayed(this, 800)
+            handler.postDelayed(this, 500)
         }
     }
 
@@ -46,56 +56,117 @@ class PlayerActivity : AppCompatActivity() {
         posView = findViewById(R.id.playerPosition)
         durView = findViewById(R.id.playerDuration)
         toggle = findViewById(R.id.btnPlayerToggle)
+        shuffleBtn = findViewById(R.id.btnPlayerShuffle)
+        repeatBtn = findViewById(R.id.btnPlayerRepeat)
+        likeBtn = findViewById(R.id.btnPlayerLike)
+        queueView = findViewById(R.id.playerQueue)
 
+        // Single-track start (Dosyalarım, offline downloads): unchanged contract.
         val title = intent.getStringExtra(MusicService.EXTRA_TITLE).orEmpty().ifBlank {
             MusicService.currentTitle.ifBlank { "Müzik" }
         }
-        val url = intent.getStringExtra(MusicService.EXTRA_URL).orEmpty().ifBlank { MusicService.currentUrl }
-        val token = intent.getStringExtra(MusicService.EXTRA_TOKEN).orEmpty().ifBlank { MusicService.currentToken }
+        val url = intent.getStringExtra(MusicService.EXTRA_URL).orEmpty()
+        val token = intent.getStringExtra(MusicService.EXTRA_TOKEN).orEmpty()
         titleView.text = title
-
-        if (url.isNotBlank() && url != MusicService.currentUrl) {
-            val play = Intent(this, MusicService::class.java).apply {
-                action = MusicService.ACTION_PLAY
-                putExtra(MusicService.EXTRA_URL, url)
-                putExtra(MusicService.EXTRA_TITLE, title)
-                putExtra(MusicService.EXTRA_TOKEN, token)
-            }
-            ContextCompat.startForegroundService(this, play)
-        } else if (url.isNotBlank() && !MusicService.isSessionActive) {
-            val play = Intent(this, MusicService::class.java).apply {
-                action = MusicService.ACTION_PLAY
-                putExtra(MusicService.EXTRA_URL, url)
-                putExtra(MusicService.EXTRA_TITLE, title)
-                putExtra(MusicService.EXTRA_TOKEN, token)
-            }
-            ContextCompat.startForegroundService(this, play)
+        if (url.isNotBlank() && (url != MusicService.currentUrl || !MusicService.isSessionActive)) {
+            MusicService.playQueue(this, listOf(MusicTrack(title = title, url = url, token = token)), 0)
         }
 
-        toggle.setOnClickListener {
-            startService(Intent(this, MusicService::class.java).setAction(MusicService.ACTION_TOGGLE))
-        }
+        toggle.setOnClickListener { MusicService.send(this, MusicService.ACTION_TOGGLE) }
+        findViewById<Button>(R.id.btnPlayerPrev).setOnClickListener { MusicService.send(this, MusicService.ACTION_PREVIOUS) }
+        findViewById<Button>(R.id.btnPlayerNext).setOnClickListener { MusicService.send(this, MusicService.ACTION_NEXT) }
+        shuffleBtn.setOnClickListener { MusicService.send(this, MusicService.ACTION_SHUFFLE) }
+        repeatBtn.setOnClickListener { MusicService.send(this, MusicService.ACTION_REPEAT) }
+        likeBtn.setOnClickListener { toggleLike() }
+        queueView.setOnClickListener { showQueue() }
         findViewById<Button>(R.id.btnPlayerStop).setOnClickListener {
-            startService(Intent(this, MusicService::class.java).setAction(MusicService.ACTION_STOP))
+            MusicService.send(this, MusicService.ACTION_STOP)
             finish()
         }
         findViewById<Button>(R.id.btnPlayerClose).setOnClickListener { finish() }
 
-        seek.isEnabled = false
+        seek.isEnabled = true
+        seek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(bar: SeekBar?, progress: Int, fromUser: Boolean) {
+                if (fromUser) posView.text = fmt(progress)
+            }
+            override fun onStartTrackingTouch(bar: SeekBar?) {
+                userSeeking = true
+            }
+            override fun onStopTrackingTouch(bar: SeekBar?) {
+                userSeeking = false
+                MusicService.seek(this@PlayerActivity, (bar?.progress ?: 0).toLong())
+            }
+        })
         refreshUi()
+    }
+
+    private fun current(): MusicTrack? = MusicService.queue.getOrNull(MusicService.queueIndex)
+
+    private fun toggleLike() {
+        val t = current()
+        if (t == null || t.path.isBlank()) {
+            Toast.makeText(this, "Beğeni yalnızca Müzik kütüphanesindeki şarkılar için", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val session = SessionStore(this)
+        val api = MusicApi(session)
+        val like = !t.favorite
+        lifecycleScope.launch {
+            try {
+                api.setFavorite(t.path, like)
+                MusicService.markFavorite(t.path, like)
+                refreshUi()
+            } catch (e: Exception) {
+                Toast.makeText(this@PlayerActivity, e.message ?: "Beğeni kaydedilemedi", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    private fun showQueue() {
+        val q = MusicService.queue
+        if (q.isEmpty()) return
+        val labels = q.mapIndexed { i, t -> if (i == MusicService.queueIndex) "♪ ${t.title}" else t.title }
+        AlertDialog.Builder(this)
+            .setTitle("Çalma sırası (${q.size})")
+            .setItems(labels.toTypedArray()) { _, which ->
+                MusicService.playQueue(this, q, which)
+            }
+            .setNegativeButton("Kapat", null)
+            .show()
+    }
+
+    private fun fmt(ms: Int): String {
+        if (ms <= 0) return "0:00"
+        val sec = ms / 1000
+        return "%d:%02d".format(sec / 60, sec % 60)
     }
 
     private fun refreshUi() {
         if (!::titleView.isInitialized) return
-        if (MusicService.currentTitle.isNotBlank()) {
-            titleView.text = MusicService.currentTitle
-        }
-        toggle.text = if (MusicService.isPlaying) "Duraklat" else "Çal"
+        if (MusicService.currentTitle.isNotBlank()) titleView.text = MusicService.currentTitle
+        toggle.text = if (MusicService.isPlaying) "⏸" else "▶"
         statusView.text = when {
             !MusicService.isSessionActive -> "Durdu"
-            MusicService.isPlaying -> "Çalıyor · bildirim / kilit ekranından kontrol"
+            MusicService.isPlaying -> MusicService.currentFolder.ifBlank { "Çalıyor · bildirim / kilit ekranından kontrol" }
             else -> "Duraklatıldı"
         }
+        val duration = MusicService.durationMs()
+        val position = MusicService.positionMs()
+        if (!userSeeking) {
+            seek.max = duration.coerceAtLeast(0)
+            seek.progress = position.coerceIn(0, duration.coerceAtLeast(0))
+            posView.text = fmt(position)
+        }
+        durView.text = fmt(duration)
+        shuffleBtn.alpha = if (MusicService.shuffle) 1f else 0.45f
+        repeatBtn.text = if (MusicService.repeatMode == RepeatMode.ONE) "🔂" else "🔁"
+        repeatBtn.alpha = if (MusicService.repeatMode == RepeatMode.OFF) 0.45f else 1f
+        val t = current()
+        likeBtn.text = if (t?.favorite == true) "♥" else "♡"
+        likeBtn.isEnabled = t?.path?.isNotBlank() == true
+        val q = MusicService.queue
+        queueView.text = if (q.size > 1) "Sıra: ${MusicService.queueIndex + 1} / ${q.size} · listeyi göster" else ""
     }
 
     override fun onStart() {

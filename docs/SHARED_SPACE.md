@@ -159,3 +159,24 @@ aynı giriş) izinli klasörleri listeler; dosya indirip açar, yazma izni varsa
 dosya yükler, klasör oluşturur, yeniden adlandırır ve siler. **Dosyalarım**
 içinde geri tuşu klasör ağacında yukarı çıkar, yalnızca kökte uygulamadan
 çıkar. Bağlantı oluşturma, izin yönetimi ve torrent yalnızca web arayüzündedir.
+
+## 8. Müzik çalar (0.16.5)
+
+Ortak Paylaşım'daki ses dosyaları (mp3, flac, m4a, aac, ogg, opus, wav) web ve
+Android'deki **Müzik** bölümünden indirilmeden çalınır. `.part` uzantılı yarım
+torrent içerikleri ve `.trdriver/` hiç listelenmez. Kim neyi dinleyebilir
+sorusunun cevabı yukarıdaki klasör izinleridir; müzik ayrı bir izin tanımlamaz.
+
+| Uç | Açıklama |
+|----|----------|
+| `GET /api/music/library?path=&recursive=1&q=` | Klasörler ve şarkılar (`isFavorite` ile). |
+| `GET /api/music/stream?path=` | Range/206 destekli, `inline` ses akışı. |
+| `GET/PUT/DELETE /api/music/favorites` | Beğeniler (`{"path"}`, silmede `?path=`). |
+| `GET/POST /api/music/playlists`, `GET/PATCH/DELETE /api/music/playlists/{id}` | Çalma listeleri. |
+| `POST /api/music/playlists/{id}/items` | `{"path"}` veya `{"paths":[...]}` (klasörün tamamı). |
+| `DELETE /api/music/playlists/{id}/items/{itemId}` veya `?path=` | Listeden çıkarma. |
+| `PUT /api/music/playlists/{id}/order` | `{"itemIds":[...]}` (`item_ids` de kabul edilir). |
+
+Beğeniler ve listeler dosya yolunu saklar; dosya yeniden adlandırılır veya
+taşınırsa kayıt silinmez, "taşınmış veya silinmiş" olarak gösterilir.
+

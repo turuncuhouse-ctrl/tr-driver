@@ -18,6 +18,7 @@ import (
 	"necipdrive/internal/loadpace"
 	"necipdrive/internal/localtel"
 	"necipdrive/internal/mailer"
+	"necipdrive/internal/music"
 	"necipdrive/internal/personalbackup"
 	"necipdrive/internal/plans"
 	"necipdrive/internal/sharedspace"
@@ -50,6 +51,7 @@ func NewRouter(
 	localtelHub *localtel.Hub,
 	sharedService *sharedspace.Service,
 	torrentService *torrents.Service,
+	musicService *music.Service,
 ) (http.Handler, error) {
 	mux := http.NewServeMux()
 
@@ -166,7 +168,7 @@ func NewRouter(
 	// grants, groups and the quota is for administrators in a browser session.
 	// The embedded torrent client downloads into the same folder and is
 	// reachable by administrators only.
-	if sharedService != nil && torrentService != nil {
+	if sharedService != nil && torrentService != nil && musicService != nil {
 		sharedHandler := sharedspace.NewHandler(sharedService, cfg.TrustedProxies)
 		torrentHandler := authHandler.RequireAuth(adminHandler.RequireAdmin(torrents.NewHandler(torrentService)))
 		mux.Handle(sharedspace.BasePath, authHandler.RequireAuth(sharedHandler))
@@ -174,6 +176,9 @@ func NewRouter(
 		mux.Handle(sharedspace.PublicPrefix, http.HandlerFunc(sharedHandler.ServePublic))
 		mux.Handle(torrents.BasePath, torrentHandler)
 		mux.Handle(torrents.BasePath+"/", torrentHandler)
+		// Music player over the same folder and the same grants.
+		musicHandler := music.NewHandler(musicService)
+		mux.Handle(music.BasePath, authHandler.RequireAuth(musicHandler))
 	} else {
 		// SHARED_DIR could not be opened. Keep the routes, behind the same
 		// checks, so clients get a clear answer instead of a missing route.

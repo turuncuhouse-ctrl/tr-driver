@@ -234,6 +234,11 @@
             android:exported="false"
             android:theme="@style/Theme.TRDriver" />
         <activity
+            android:name=".MusicActivity"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize"
+            android:theme="@style/Theme.TRDriver" />
+        <activity
             android:name=".PlayerActivity"
             android:exported="false"
             android:launchMode="singleTop"

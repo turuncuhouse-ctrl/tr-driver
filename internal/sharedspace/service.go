@@ -269,6 +269,12 @@ func (s *Service) List(ctx context.Context, actor Actor, rawPath string) (Listin
 	if err != nil {
 		return Listing{}, err
 	}
+	return s.listWithGrants(actor, grants, rel)
+}
+
+// listWithGrants is List once the path is validated and the caller's grants
+// are loaded; Reader reuses it to list many folders with one grant lookup.
+func (s *Service) listWithGrants(actor Actor, grants []UserGrant, rel string) (Listing, error) {
 	level := levelOf(actor, grants, rel)
 	var passThrough map[string]bool
 	if level == LevelNone {

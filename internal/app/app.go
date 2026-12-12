@@ -24,6 +24,7 @@ import (
 	"necipdrive/internal/loadpace"
 	"necipdrive/internal/localtel"
 	"necipdrive/internal/mailer"
+	"necipdrive/internal/music"
 	"necipdrive/internal/personalbackup"
 	"necipdrive/internal/plans"
 	"necipdrive/internal/sharedspace"
@@ -132,6 +133,10 @@ func New(ctx context.Context, cfg config.Config) (*http.Server, func(), error) {
 	backupService.Start(cleanupCtx)
 
 	sharedService, torrentService := startSharedSpace(cleanupCtx, db, cfg, mailService)
+	var musicService *music.Service
+	if sharedService != nil {
+		musicService = music.NewService(sharedService, music.NewPostgresStore(db))
+	}
 	closeShared := func() {
 		if torrentService != nil {
 			torrentService.Close()
@@ -141,7 +146,7 @@ func New(ctx context.Context, cfg config.Config) (*http.Server, func(), error) {
 		}
 	}
 
-	router, err := NewRouter(cfg, authService, adminService, fileService, planService, shareService, uploadService, syncService, driveService, collabService, licenseService, mailService, pace, backupService, personalService, localtelService, localtelHub, sharedService, torrentService)
+	router, err := NewRouter(cfg, authService, adminService, fileService, planService, shareService, uploadService, syncService, driveService, collabService, licenseService, mailService, pace, backupService, personalService, localtelService, localtelHub, sharedService, torrentService, musicService)
 	if err != nil {
 		cleanupCancel()
 		closeShared()

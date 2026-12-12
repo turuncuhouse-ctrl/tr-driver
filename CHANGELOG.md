@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.16.5
+
+### Müzik çalar (Ortak Paylaşım üzerinde)
+- Yeni **Müzik** bölümü: Ortak Paylaşım'a (torrent veya elle) inen müzikler taranır ve indirmeden, HTTP Range (206) destekli akışla çalınır. Desteklenen biçimler: mp3, flac, m4a, aac, ogg, opus, wav. Yarım torrent dosyaları (.part) ve iç dizin (.trdriver) hiç gösterilmez.
+- Klasör bazlı dinleme, tüm şarkılar ve arama; **Beğendiklerim** (kalp) ve kişisel **Çalma Listelerim** (oluştur, yeniden adlandır, sil, şarkı/klasör ekle, çıkar, sırala).
+- İzinler Ortak Paylaşım ile aynıdır ve her istekte yeniden denetlenir: erişilemeyen klasörün şarkısı kütüphanede, beğenilerde veya listelerde görünmez; taşınan/silinen dosya "bulunamadı" olarak işaretlenir.
+- Sunucu: `/api/music/` uçları (library, stream, favorites, playlists), yeni tablolar `music_playlists`, `music_playlist_items`, `music_favorites` (yalnızca ekleme).
+- Web: menüde **Müzik**, Spotify tarzı alt mini oynatıcı (önceki/sonraki, sarma, karışık, tekrar, ses, beğeni); Ortak Paylaşım'da ses dosyası doğrudan çalınır.
+- Android: alt çubukta **Yıldızlı** yerine **Müzik** (Yıldızlı "Diğer" menüsünde); çalma sırası, önceki/sonraki, karışık, tekrar (kapalı/tümü/tek), çalışan ilerleme çubuğu, bildirim ve kilit ekranında Önceki/Oynat/Sonraki, Bluetooth medya tuşları. Ortak Klasör'de ses dosyasına dokununca indirmeden çalar ve klasördeki diğer sesleri sıraya alır. LocalTel araması gelince müzik yine duraklatılır.
+
 ## 0.16.4 — Hata düzeltmeleri ve iyileştirmeler
 
 Uygulama içi güncelleme notu: "Hata düzeltmeleri ve iyileştirmeler".
