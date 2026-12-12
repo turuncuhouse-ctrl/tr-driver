@@ -448,7 +448,32 @@ func Migrate(ctx context.Context, db *pgxpool.Pool, freeQuotaBytes int64, device
 			device_id text not null default '',
 			updated_at timestamptz not null default now()
 		)`,
-		`create index if not exists localtel_fcm_tokens_user_idx on localtel_fcm_tokens (user_id, updated_at desc)`,
+		`create index if not exists localtel_fcm_tokens_user_idx on localtel_fcm_tokens (user_id, updated_at desc)`, // 0.16.5: music player over the shared folder. Files are addressed by
+		// their shared-space path; nothing here owns or copies a file.
+		`create table if not exists music_playlists (
+			id bigserial primary key,
+			user_id uuid not null references users(id) on delete cascade,
+			name text not null,
+			created_at timestamptz not null default now(),
+			updated_at timestamptz not null default now()
+		)`,
+		`create index if not exists music_playlists_user_idx on music_playlists (user_id)`,
+		`create table if not exists music_playlist_items (
+			id bigserial primary key,
+			playlist_id bigint not null references music_playlists(id) on delete cascade,
+			position integer not null default 0,
+			path text not null,
+			size bigint not null default 0,
+			added_at timestamptz not null default now()
+		)`,
+		`create index if not exists music_playlist_items_order_idx on music_playlist_items (playlist_id, position, id)`,
+		`create table if not exists music_favorites (
+			user_id uuid not null references users(id) on delete cascade,
+			path text not null,
+			size bigint not null default 0,
+			created_at timestamptz not null default now(),
+			primary key (user_id, path)
+		)`,
 	}
 
 	for _, stmt := range ddl {

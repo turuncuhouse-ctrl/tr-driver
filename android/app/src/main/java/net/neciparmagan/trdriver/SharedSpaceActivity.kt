@@ -27,9 +27,14 @@ import net.neciparmagan.trdriver.data.HttpStatusIOException
 import net.neciparmagan.trdriver.data.MimeHelper
 import net.neciparmagan.trdriver.data.SessionStore
 import net.neciparmagan.trdriver.data.SharedEntry
+import net.neciparmagan.trdriver.data.MusicApi
+import net.neciparmagan.trdriver.data.MusicTrackDto
 import net.neciparmagan.trdriver.data.SharedSpaceApi
 import net.neciparmagan.trdriver.data.SharedSpacePaths
 import java.io.File
+
+/** Audio files the shared folder streams to the music player instead of downloading. */
+private val SHARED_AUDIO_EXTENSIONS = listOf(".mp3", ".flac", ".m4a", ".aac", ".ogg", ".opus", ".wav")
 
 /**
  * Browser for the server-wide "Ortak Paylaşım" folder. The server decides what
@@ -81,7 +86,11 @@ class SharedSpaceActivity : AppCompatActivity() {
         list.adapter = adapter
         list.setOnItemClickListener { _, _, position, _ ->
             val entry = adapter.getItem(position) ?: return@setOnItemClickListener
-            if (entry.isDir) load(entry.path) else download(entry)
+            when {
+                entry.isDir -> load(entry.path)
+                isAudio(entry) -> playFolderAudio(entry)
+                else -> download(entry)
+            }
         }
         list.setOnItemLongClickListener { _, _, position, _ ->
             val entry = adapter.getItem(position)
@@ -210,6 +219,29 @@ class SharedSpaceActivity : AppCompatActivity() {
         adapter.clear()
         showStatus(message)
         updateButtons()
+    }
+
+    private fun isAudio(entry: SharedEntry): Boolean =
+        !entry.isDir && entry.level != "none" && SHARED_AUDIO_EXTENSIONS.any { entry.name.endsWith(it, ignoreCase = true) }
+
+    /** Streams the tapped audio file (no download) and queues the folder's other audio files after it. */
+    private fun playFolderAudio(entry: SharedEntry) {
+        val music = MusicApi(SessionStore(this))
+        val files = (0 until adapter.count).mapNotNull { adapter.getItem(it) }.filter { isAudio(it) }
+        val start = files.indexOfFirst { it.path == entry.path }.coerceAtLeast(0)
+        val tracks = files.map {
+            music.toTrack(
+                MusicTrackDto(
+                    path = it.path,
+                    name = it.name,
+                    title = it.name.substringBeforeLast('.'),
+                    folder = SharedSpacePaths.parent(it.path),
+                    size = it.size,
+                ),
+            )
+        }
+        MusicService.playQueue(this, tracks, start)
+        startActivity(Intent(this, PlayerActivity::class.java))
     }
 
     private fun download(entry: SharedEntry) = launchTask {

@@ -29,7 +29,7 @@ export function CollabSidebar(props: {
     { id: "files", label: "Dosyalarım" },
     { id: "shared", label: "Benimle paylaşılan" },
     { id: "drives", label: "Ortak alanlar" },
-    ...(props.showSharedSpace ? [{ id: "paylasim", label: "Ortak Paylaşım" }] : []),
+    ...(props.showSharedSpace ? [{ id: "paylasim", label: "Ortak Paylaşım" }, { id: "muzik", label: "Müzik" }] : []),
     { id: "starred", label: "Yıldızlı" },
     { id: "recent", label: "Son görüntülenen" },
     { id: "trash", label: "Çöp kutusu" },

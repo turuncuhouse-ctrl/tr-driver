@@ -339,7 +339,8 @@ class MainActivity : AppCompatActivity() {
         findViewById<Button>(R.id.navShared).setOnClickListener {
             startActivity(Intent(this, SharedSpaceActivity::class.java))
         }
-        findViewById<Button>(R.id.navStarred).setOnClickListener { selectDriveSection(DriveSection.STARRED) }
+        // 0.16.5: "Yıldızlı" moved to the Diğer menu; the slot opens the music library.
+        findViewById<Button>(R.id.navMusic).setOnClickListener { openMusic() }
         findViewById<Button>(R.id.navMore).setOnClickListener { showActionsMenu(it) }
         styleDriveNav()
         onBackPressedDispatcher.addCallback(
@@ -369,17 +370,17 @@ class MainActivity : AppCompatActivity() {
         }
         swipeRefresh.setOnRefreshListener { vm.loadFiles() }
 
+        findViewById<Button>(R.id.btnMiniPrev).setOnClickListener {
+            MusicService.send(this, MusicService.ACTION_PREVIOUS)
+        }
+        findViewById<Button>(R.id.btnMiniNext).setOnClickListener {
+            MusicService.send(this, MusicService.ACTION_NEXT)
+        }
         findViewById<Button>(R.id.btnMiniToggle).setOnClickListener {
             startService(Intent(this, MusicService::class.java).setAction(MusicService.ACTION_TOGGLE))
         }
         findViewById<Button>(R.id.btnMiniOpen).setOnClickListener {
-            startActivity(
-                Intent(this, PlayerActivity::class.java).apply {
-                    putExtra(MusicService.EXTRA_TITLE, MusicService.currentTitle)
-                    putExtra(MusicService.EXTRA_URL, MusicService.currentUrl)
-                    putExtra(MusicService.EXTRA_TOKEN, MusicService.currentToken)
-                },
-            )
+            startActivity(Intent(this, PlayerActivity::class.java))
         }
         miniPlayer.setOnClickListener {
             findViewById<Button>(R.id.btnMiniOpen).performClick()
@@ -644,6 +645,10 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun openMusic() {
+        startActivity(Intent(this, MusicActivity::class.java))
+    }
+
     private fun styleDriveNav() {
         fun style(btn: Button, active: Boolean) {
             btn.setTextColor(
@@ -657,7 +662,6 @@ class MainActivity : AppCompatActivity() {
         }
         style(findViewById(R.id.navHome), driveSection == DriveSection.HOME)
         style(findViewById(R.id.navFiles), driveSection == DriveSection.FILES)
-        style(findViewById(R.id.navStarred), driveSection == DriveSection.STARRED)
         style(findViewById(R.id.navMore), false)
     }
 
@@ -804,6 +808,8 @@ class MainActivity : AppCompatActivity() {
                     8 -> {
                         if (MusicService.isSessionActive) {
                             startActivity(Intent(this@MainActivity, PlayerActivity::class.java))
+                        } else if (session.isLoggedIn) {
+                            openMusic()
                         } else {
                             Toast.makeText(
                                 this@MainActivity,

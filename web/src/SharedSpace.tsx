@@ -209,11 +209,24 @@ function QuotaBar({ quota }: { quota: SharedQuota }) {
 // User-facing browser
 // ---------------------------------------------------------------------------
 
-export function SharedSpacePanel({ request: rawRequest }: { request: Request }) {
+export type AudioEntry = { path: string; size: number };
+
+const isAudio = (name: string) => /\.(mp3|flac|m4a|aac|ogg|opus|wav)$/i.test(name);
+
+export function SharedSpacePanel({ request: rawRequest, onPlayAudio }: {
+  request: Request;
+  /** Starts the app's music player on files[index]; the folder's other audio files follow in the queue. */
+  onPlayAudio?: (files: AudioEntry[], index: number) => void;
+}) {
   const request = useStableRequest(rawRequest);
   const [status, setStatus] = useState<SharedStatus | null>(null);
   const [path, setPath] = useState("");
   const [listing, setListing] = useState<Listing | null>(null);
+  const playAudio = (path: string) => {
+    const files = (listing?.entries ?? []).filter((e) => !e.isDir && e.level !== "none" && isAudio(e.name));
+    const index = files.findIndex((e) => e.path === path);
+    if (index >= 0) onPlayAudio?.(files.map((e) => ({ path: e.path, size: e.size })), index);
+  };
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
@@ -445,6 +458,8 @@ export function SharedSpacePanel({ request: rawRequest }: { request: Request }) 
                 <i aria-hidden="true">{entry.isDir ? "📁" : "📄"}</i>
                 {entry.isDir ? (
                   <button type="button" onClick={() => void load(entry.path)}>{entry.name}</button>
+                ) : onPlayAudio && isAudio(entry.name) && entry.level !== "none" ? (
+                  <button type="button" title="Müzik çalarda çal" onClick={() => playAudio(entry.path)}>♪ {entry.name}</button>
                 ) : (
                   <a href={`/api/shared/download?${query({ path: entry.path })}`}>{entry.name}</a>
                 )}
@@ -454,6 +469,9 @@ export function SharedSpacePanel({ request: rawRequest }: { request: Request }) 
               <span>{entry.isDir ? "—" : formatBytes(entry.size)}</span>
               <span>{formatDate(entry.modifiedAt)}</span>
               <span className="ss-row-actions">
+                {!entry.isDir && onPlayAudio && isAudio(entry.name) && entry.level !== "none" && (
+                  <button type="button" onClick={() => playAudio(entry.path)}>▶ Çal</button>
+                )}
                 {!entry.isDir && <a className="ss-btn" href={`/api/shared/download?${query({ path: entry.path })}`}>İndir</a>}
                 {canWrite(entry.level) && <button type="button" disabled={rowBusy} onClick={() => setLinkTarget(entry)}>Bağlantı</button>}
                 {folderWritable && <button type="button" disabled={rowBusy} onClick={() => void rename(entry)}>Yeniden adlandır</button>}

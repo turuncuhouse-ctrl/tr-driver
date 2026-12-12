@@ -1,6 +1,7 @@
 import { ChangeEvent, DragEvent, FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { AdminPanel } from "./AdminPanel";
 import { SharedSpacePanel, SharedStatus } from "./SharedSpace";
+import { MiniPlayer, MusicPanel, trackFromPath, useMusicPlayer } from "./Music";
 import { PhoneBackupPanel } from "./PhoneBackup";
 import {
   ActivityPanel,
@@ -162,6 +163,7 @@ export function App() {
   const [drives, setDrives] = useState<{ id: string; kind: string; name: string; rootEntryId: string; myRole?: string }[]>([]);
   const [unread, setUnread] = useState(0);
   const [sharedSpaceVisible, setSharedSpaceVisible] = useState(false);
+  const musicPlayer = useMusicPlayer(request);
   const [searchQ, setSearchQ] = useState("");
   const [shareTarget, setShareTarget] = useState<FileEntry | null>(null);
   const [detailEntry, setDetailEntry] = useState<FileEntry | null>(null);
@@ -1063,7 +1065,12 @@ export function App() {
             onCurrentUserChanged={refreshUser}
           />
         ) : view === "paylasim" ? (
-          <SharedSpacePanel request={request} />
+          <SharedSpacePanel
+            request={request}
+            onPlayAudio={(files, index) => musicPlayer.playQueue(files.map((f) => trackFromPath(f.path, f.size)), index)}
+          />
+        ) : view === "muzik" ? (
+          <MusicPanel request={request} player={musicPlayer} />
         ) : view === "drives" ? (
           <DrivesPanel request={request} onOpenFolder={openDriveRoot} />
         ) : view === "trash" ? (
@@ -1292,6 +1299,7 @@ export function App() {
           </div>
         </div>
       )}
+      {user && <MiniPlayer player={musicPlayer} onOpen={sharedSpaceVisible ? () => setView("muzik") : undefined} />}
     </main>
   );
 }
